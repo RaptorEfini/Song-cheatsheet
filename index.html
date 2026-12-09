@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c0d12">
+  <title>NeonBook</title>
+  <link rel="icon" href="data:,">
+  <link rel="preload" href="assets/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" type="module"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="shell header-inner">
+      <div class="brand" aria-label="NeonBook">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="brand-name" aria-hidden="true">Neon<span>Book</span></span>
+      </div>
+      <div class="header-controls" id="header-controls" hidden>
+        <div class="mode-toggle" role="group" aria-label="Modo de la vista">
+          <button type="button" data-mode="read" aria-pressed="true"><span class="icon" aria-hidden="true">menu_book</span> Lectura</button>
+          <button type="button" data-mode="edit" aria-pressed="false"><span class="icon" aria-hidden="true">edit</span> Editar</button>
+        </div>
+        <button type="button" class="icon-button fullscreen-button" id="fullscreen" title="Pantalla completa" aria-label="Pantalla completa" aria-pressed="false"><span class="icon" aria-hidden="true">fullscreen</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell" id="main">
+    <p id="load-message" role="status">Cargando el cifrado…</p>
+    <div id="song" hidden>
+      <section class="song-header" aria-labelledby="song-title">
+        <div class="song-intro">
+          <div class="eyebrow"><span></span> HOJA DE CIFRADO</div>
+          <h1 id="song-title"></h1>
+          <p class="song-credit"><span id="song-artist"></span><span class="separator" aria-hidden="true"></span><span id="song-style"></span></p>
+        </div>
+        <dl class="song-details">
+          <div><dt>Tonalidad</dt><dd id="song-key"></dd></div>
+          <div><dt>Tempo</dt><dd><span id="song-tempo"></span> <small>BPM</small></dd></div>
+          <div><dt>Compás</dt><dd id="song-meter"></dd></div>
+        </dl>
+      </section>
+
+      <section class="chart" aria-labelledby="chart-title">
+        <div class="chart-toolbar">
+          <div class="chart-heading">
+            <h2 id="chart-title">Cifrado</h2>
+            <p id="chart-summary"></p>
+          </div>
+          <div class="chart-actions">
+            <p id="edit-hint" hidden>Arrastra para reordenar</p>
+            <div class="zoom" role="group" aria-label="Tamaño general del cifrado">
+              <button type="button" id="zoom-out" title="Reducir el cifrado" aria-label="Reducir el cifrado">A−</button>
+              <output id="zoom-level" aria-live="polite">100%</output>
+              <button type="button" id="zoom-in" title="Aumentar el cifrado" aria-label="Aumentar el cifrado">A+</button>
+            </div>
+          </div>
+        </div>
+        <div class="sections" id="sections"></div>
+        <footer class="chart-footer" hidden>
+          <span class="footer-dot" aria-hidden="true"></span>
+          <span id="footer-status" role="status"></span>
+        </footer>
+      </section>
+    </div>
+    <p id="announcement" class="visually-hidden" role="status"></p>
+  </main>
+
+  <dialog id="section-dialog" aria-labelledby="dialog-title">
+    <form method="dialog" class="editor">
+      <div class="editor-heading">
+        <div><p class="eyebrow">APARIENCIA DE LA SECCIÓN</p><h2 id="dialog-title"></h2></div>
+        <button class="icon-button" type="submit" value="close" aria-label="Cerrar"><span class="icon" aria-hidden="true">close</span></button>
+      </div>
+      <div class="editor-sample" id="editor-sample" aria-hidden="true"></div>
+      <fieldset>
+        <legend>Fondo</legend>
+        <div class="swatch-group" id="background-options"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Color de letra</legend>
+        <div class="swatch-group" id="text-options"></div>
+      </fieldset>
+      <div class="editor-controls">
+        <div>
+          <p id="font-label" class="editor-label">Tamaño de letra</p>
+          <div class="stepper" role="group" aria-labelledby="font-label">
+            <button type="button" id="font-down" aria-label="Reducir tamaño de letra"><span class="icon" aria-hidden="true">remove</span></button>
+            <output id="font-value" aria-live="polite"></output>
+            <button type="button" id="font-up" aria-label="Aumentar tamaño de letra"><span class="icon" aria-hidden="true">add</span></button>
+          </div>
+        </div>
+        <fieldset>
+          <legend>Ancho del bloque</legend>
+          <div class="stepper width-options" id="width-options">
+            <button type="button" data-width="2" aria-label="Un tercio del ancho">⅓</button>
+            <button type="button" data-width="4" aria-label="Dos tercios del ancho">⅔</button>
+            <button type="button" data-width="6" aria-label="Ancho completo">1</button>
+          </div>
+        </fieldset>
+      </div>
+      <div class="editor-controls order-controls">
+        <p id="order-label" class="editor-label">Posición en el cifrado</p>
+        <div class="stepper" role="group" aria-labelledby="order-label">
+          <button type="button" id="move-up" aria-label="Adelantar sección"><span class="icon" aria-hidden="true">arrow_upward</span></button>
+          <output id="section-position" aria-live="polite"></output>
+          <button type="button" id="move-down" aria-label="Atrasar sección"><span class="icon" aria-hidden="true">arrow_downward</span></button>
+        </div>
+      </div>
+      <div class="editor-actions">
+        <button type="button" class="reset-button" id="reset-section">Restablecer estilo</button>
+        <button type="submit" class="done-button" value="done">Listo <span class="icon" aria-hidden="true">check</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <template id="card-template">
+    <article class="section-card">
+      <header class="card-header">
+        <span class="section-code" aria-hidden="true"></span>
+        <h3></h3>
+        <span class="bar-count"></span>
+        <div class="card-controls">
+          <button type="button" class="card-button customize"><span class="icon" aria-hidden="true">tune</span></button>
+          <button type="button" class="card-button drag-handle"><span class="icon" aria-hidden="true">drag_indicator</span></button>
+        </div>
+      </header>
+      <ol class="measures"></ol>
+    </article>
+  </template>
+</body>
+</html>

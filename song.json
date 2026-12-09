@@ -1,0 +1,59 @@
+{
+  "id": "medianoche-en-neon",
+  "title": "Medianoche en neón",
+  "artist": "Neon Quartet",
+  "style": "Bossa nova",
+  "key": "C mayor",
+  "tempo": 112,
+  "meter": "4/4",
+  "sections": [
+    {
+      "id": "intro",
+      "code": "IN",
+      "name": "Intro",
+      "width": 2,
+      "appearance": { "background": "#1b142c", "textColor": "#c4a1ff", "fontSize": 100 },
+      "measures": [["Dm9"], ["G13"]]
+    },
+    {
+      "id": "tema-a",
+      "code": "A",
+      "name": "Tema A",
+      "width": 4,
+      "appearance": { "background": "#171e17", "textColor": "#d0fb83", "fontSize": 100 },
+      "measures": [["Cmaj7"], ["Am7"], ["Dm7"], ["G7(♭9)"]]
+    },
+    {
+      "id": "tema-b",
+      "code": "B",
+      "name": "Tema B",
+      "width": 4,
+      "appearance": { "background": "#112122", "textColor": "#7df6e2", "fontSize": 100 },
+      "measures": [["Em7"], ["A7(♯5)"], ["Dm9"], ["G13"]]
+    },
+    {
+      "id": "puente",
+      "code": "C",
+      "name": "Puente",
+      "width": 2,
+      "appearance": { "background": "#23162a", "textColor": "#f1a8f0", "fontSize": 100 },
+      "measures": [["Fmaj7"], ["Fm6"]]
+    },
+    {
+      "id": "tema-a-vuelta",
+      "code": "A′",
+      "name": "Vuelta al tema",
+      "width": 4,
+      "appearance": { "background": "#151c2d", "textColor": "#a5bbff", "fontSize": 100 },
+      "measures": [["Cmaj9"], ["Am7"], ["Dm7"], ["G7"]]
+    },
+    {
+      "id": "coda",
+      "code": "FIN",
+      "name": "Coda",
+      "width": 2,
+      "appearance": { "background": "#241d17", "textColor": "#ffd38d", "fontSize": 100 },
+      "measures": [["C6/9"], ["Cmaj7"]]
+    }
+  ]
+}

@@ -1,0 +1,467 @@
+const $ = (selector) => document.querySelector(selector);
+const board = $("#sections");
+const dialog = $("#section-dialog");
+const sectionTemplate = $("#card-template");
+const cards = new Map();
+
+const palette = [
+  { name: "Violeta", background: "#1b142c", textColor: "#c4a1ff" },
+  { name: "Lima", background: "#171e17", textColor: "#d0fb83" },
+  { name: "Turquesa", background: "#112122", textColor: "#7df6e2" },
+  { name: "Rosa", background: "#23162a", textColor: "#f1a8f0" },
+  { name: "Azul", background: "#151c2d", textColor: "#a5bbff" },
+  { name: "Ámbar", background: "#241d17", textColor: "#ffd38d" }
+];
+
+const widthOptions = [2, 4, 6];
+const limits = { fontSize: [80, 150], zoom: [80, 150] };
+const colorPattern = /^#[0-9a-f]{6}$/i;
+
+let song;
+let sections = [];
+let zoom = 100;
+let mode = "read";
+let editingId = null;
+let drag = null;
+let gestureFrame = 0;
+let presentation = false;
+let storageAvailable = true;
+let hasSavedChanges = false;
+
+function plural(count, singular, pluralForm) {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
+}
+
+function within(value, [min, max], fallback) {
+  return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+}
+
+function loadPreferences() {
+  try {
+    return JSON.parse(localStorage.getItem(`neonbook:${song.id}`)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function setFooter() {
+  $(".chart-footer").hidden = mode !== "edit" || !hasSavedChanges;
+  $("#footer-status").textContent = storageAvailable
+    ? "Cambios guardados en este dispositivo"
+    : "Cambios disponibles durante esta sesión";
+}
+
+function savePreferences() {
+  const layout = sections.map(({ id, width, appearance }) => ({ id, width, ...appearance }));
+  hasSavedChanges = true;
+  try {
+    localStorage.setItem(`neonbook:${song.id}`, JSON.stringify({ layout, zoom }));
+    storageAvailable = true;
+  } catch {
+    storageAvailable = false;
+  }
+  setFooter();
+}
+
+function restoreSections(preferences) {
+  const layout = Array.isArray(preferences.layout) ? preferences.layout : [];
+  const remaining = new Map(song.sections.map((section) => [
+    section.id,
+    { ...section, appearance: { ...section.appearance } }
+  ]));
+  const ordered = [];
+  for (const entry of layout) {
+    const section = remaining.get(entry?.id);
+    if (!section) continue;
+    if (widthOptions.includes(entry.width)) section.width = entry.width;
+    for (const property of ["background", "textColor"]) {
+      if (colorPattern.test(entry[property])) section.appearance[property] = entry[property];
+    }
+    section.appearance.fontSize = within(entry.fontSize, limits.fontSize, section.appearance.fontSize);
+    ordered.push(section);
+    remaining.delete(section.id);
+  }
+  return [...ordered, ...remaining.values()];
+}
+
+function renderSong() {
+  $("#song-title").textContent = song.title;
+  $("#song-artist").textContent = song.artist;
+  $("#song-style").textContent = song.style;
+  $("#song-key").textContent = song.key;
+  $("#song-tempo").textContent = song.tempo;
+  $("#song-meter").textContent = song.meter;
+  document.title = `${song.title} · NeonBook`;
+  const total = song.sections.reduce((count, section) => count + section.measures.length, 0);
+  $("#chart-summary").textContent = `${plural(song.sections.length, "sección", "secciones")} · ${plural(total, "compás", "compases")}`;
+}
+
+function setZoom(value, persist = true) {
+  zoom = within(value, limits.zoom, 100);
+  board.style.setProperty("--chart-zoom", zoom / 100);
+  $("#zoom-level").value = `${zoom}%`;
+  $("#zoom-out").disabled = zoom <= limits.zoom[0];
+  $("#zoom-in").disabled = zoom >= limits.zoom[1];
+  if (persist) savePreferences();
+}
+
+function setMode(value) {
+  mode = value;
+  board.classList.toggle("editing", mode === "edit");
+  for (const button of document.querySelectorAll("[data-mode]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  }
+  $("#edit-hint").hidden = mode !== "edit";
+  setFooter();
+}
+
+function isLightColor(hex) {
+  const [red, green, blue] = hex.slice(1).match(/.{2}/g).map((channel) => {
+    const rgb = parseInt(channel, 16) / 255;
+    return rgb <= 0.04045 ? rgb / 12.92 : ((rgb + 0.055) / 1.055) ** 2.4;
+  });
+  return red * 0.2126 + green * 0.7152 + blue * 0.0722 > 0.18;
+}
+
+function applyCardStyle(section, card) {
+  const { background, textColor, fontSize } = section.appearance;
+  const light = isLightColor(background);
+  card.style.setProperty("--card-fill", background);
+  card.style.setProperty("--card-color", textColor);
+  card.style.setProperty("--card-zoom", fontSize / 100);
+  card.style.setProperty("--card-width", section.width);
+  card.style.setProperty("--measure-columns", section.width === 2 ? 2 : 4);
+  card.style.setProperty("--card-ink", light ? "#15121b" : "#f4f0fa");
+  card.style.setProperty("--card-meta", light ? "#322b40" : "#b7b0c4");
+}
+
+function renderChord(value) {
+  const chord = document.createElement("span");
+  chord.className = "chord";
+  const match = value.match(/^([A-G][♭♯#b]?)(.*)$/u);
+  if (!match) {
+    chord.textContent = value;
+    return chord;
+  }
+  chord.textContent = match[1];
+  if (match[2]) {
+    const quality = document.createElement("span");
+    quality.className = "chord-quality";
+    quality.textContent = match[2];
+    chord.append(quality);
+  }
+  return chord;
+}
+
+function renderMeasure(measure, number) {
+  const item = document.createElement("li");
+  item.className = "measure";
+  const label = document.createElement("span");
+  label.className = "bar-number";
+  label.textContent = String(number).padStart(2, "0");
+  label.setAttribute("aria-label", `Compás ${number}`);
+  const chords = document.createElement("div");
+  chords.className = "chords";
+  chords.append(...measure.map(renderChord));
+  item.append(label, chords);
+  return item;
+}
+
+function renderCards() {
+  const fragment = document.createDocumentFragment();
+  cards.clear();
+  let measureNumber = 1;
+  for (const section of sections) {
+    const card = sectionTemplate.content.firstElementChild.cloneNode(true);
+    card.dataset.section = section.id;
+    card.querySelector(".section-code").textContent = section.code;
+    card.querySelector("h3").textContent = section.name;
+    card.querySelector(".bar-count").textContent = plural(section.measures.length, "compás", "compases");
+    const measures = card.querySelector(".measures");
+    measures.style.setProperty("--measure-count", Math.max(1, section.measures.length));
+    measures.append(...section.measures.map((measure) => renderMeasure(measure, measureNumber++)));
+    const customize = card.querySelector(".customize");
+    customize.setAttribute("aria-label", `Personalizar ${section.name}`);
+    customize.title = "Personalizar sección";
+    const handle = card.querySelector(".drag-handle");
+    handle.setAttribute("aria-label", `Mover ${section.name} con las flechas o arrastrar`);
+    handle.title = "Arrastrar para mover";
+    applyCardStyle(section, card);
+    cards.set(section.id, card);
+    fragment.append(card);
+  }
+  board.replaceChildren(fragment);
+}
+
+function getSection(id) {
+  return sections.find((section) => section.id === id);
+}
+
+function moveSection(id, position) {
+  const from = sections.findIndex((section) => section.id === id);
+  if (from < 0 || from === position || position < 0 || position >= sections.length) return false;
+  const [moved] = sections.splice(from, 1);
+  sections.splice(position, 0, moved);
+  savePreferences();
+  renderCards();
+  $("#announcement").textContent = `${moved.name}, sección ${position + 1} de ${sections.length}.`;
+  return true;
+}
+
+function setupPalette(container, property, label) {
+  for (const tone of palette) {
+    const button = document.createElement("button");
+    const icon = document.createElement("span");
+    icon.className = "icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = "check";
+    button.type = "button";
+    button.className = "swatch";
+    button.dataset.color = tone[property];
+    button.setAttribute("aria-label", `${label}: ${tone.name}`);
+    button.title = tone.name;
+    button.style.setProperty("--swatch", tone[property]);
+    button.style.setProperty("--swatch-icon", isLightColor(tone[property]) ? "#141019" : "#fff");
+    button.append(icon);
+    button.addEventListener("click", () => updateAppearance({ [property]: tone[property] }));
+    container.append(button);
+  }
+  const picker = document.createElement("input");
+  picker.type = "color";
+  picker.className = "custom-color";
+  picker.title = `${label} personalizado`;
+  picker.setAttribute("aria-label", `${label} personalizado`);
+  picker.addEventListener("input", () => updateAppearance({ [property]: picker.value }));
+  container.append(picker);
+}
+
+function renderEditor() {
+  const section = getSection(editingId);
+  applyCardStyle(section, $("#editor-sample"));
+  const position = sections.indexOf(section);
+  const { fontSize, background, textColor } = section.appearance;
+  $("#dialog-title").textContent = section.name;
+  $("#font-value").value = `${fontSize}%`;
+  $("#font-down").disabled = fontSize <= limits.fontSize[0];
+  $("#font-up").disabled = fontSize >= limits.fontSize[1];
+  $("#section-position").value = `${position + 1} / ${sections.length}`;
+  $("#move-up").disabled = position === 0;
+  $("#move-down").disabled = position === sections.length - 1;
+  for (const button of document.querySelectorAll("[data-width]")) {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.width) === section.width));
+  }
+  for (const [selector, color] of [["#background-options", background], ["#text-options", textColor]]) {
+    const container = $(selector);
+    container.querySelector(".custom-color").value = color;
+    for (const button of container.querySelectorAll(".swatch")) {
+      button.setAttribute("aria-pressed", String(button.dataset.color === color));
+    }
+  }
+}
+
+function updateAppearance(changes, width) {
+  const section = getSection(editingId);
+  Object.assign(section.appearance, changes);
+  if (width !== undefined) section.width = width;
+  applyCardStyle(section, cards.get(section.id));
+  savePreferences();
+  renderEditor();
+}
+
+function openEditor(id) {
+  editingId = id;
+  const card = cards.get(id);
+  const sample = $("#editor-sample");
+  sample.replaceChildren(
+    card.querySelector(".section-code").cloneNode(true),
+    card.querySelector(".chords")?.cloneNode(true) ?? ""
+  );
+  renderEditor();
+  dialog.showModal();
+}
+
+function changeFontSize(delta) {
+  const { fontSize } = getSection(editingId).appearance;
+  updateAppearance({ fontSize: within(fontSize + delta, limits.fontSize, 100) });
+}
+
+function moveFromEditor(delta) {
+  const position = sections.findIndex((section) => section.id === editingId);
+  if (moveSection(editingId, position + delta)) renderEditor();
+}
+
+function markDropTarget() {
+  const current = document.elementFromPoint(drag.x, drag.y)?.closest(".section-card");
+  const target = current?.dataset.section === drag.id ? null : current;
+  if (target === drag.target) return;
+  drag.target?.classList.remove("drop-target");
+  target?.classList.add("drop-target");
+  drag.target = target;
+}
+
+function scrollDuringDrag() {
+  if (!drag?.active) return;
+  const edge = 66;
+  const distance = drag.y < edge ? drag.y - edge : Math.max(0, drag.y - window.innerHeight + edge);
+  if (distance) window.scrollBy(0, Math.sign(distance) * Math.min(15, Math.ceil(Math.abs(distance) / 5)));
+  markDropTarget();
+  const x = Math.max(0, Math.min(drag.x + 14, window.innerWidth - drag.preview.offsetWidth - 8));
+  const y = Math.max(0, Math.min(drag.y + 14, window.innerHeight - drag.preview.offsetHeight - 8));
+  drag.preview.style.transform = `translate(${x}px, ${y}px)`;
+  gestureFrame = requestAnimationFrame(scrollDuringDrag);
+}
+
+function startDrag(event) {
+  if (!event.isPrimary || event.button !== 0 || drag) return;
+  const handle = event.target.closest(".drag-handle");
+  if (!handle) return;
+  const card = handle.closest(".section-card");
+  drag = {
+    id: card.dataset.section, card, handle, pointer: event.pointerId,
+    x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY,
+    active: false, target: null
+  };
+  handle.setPointerCapture(event.pointerId);
+}
+
+function updateDrag(event) {
+  if (drag?.pointer !== event.pointerId) return;
+  drag.x = event.clientX;
+  drag.y = event.clientY;
+  if (!drag.active && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) >= 7) {
+    drag.active = true;
+    drag.preview = document.createElement("div");
+    drag.preview.className = "drag-preview";
+    drag.preview.setAttribute("aria-hidden", "true");
+    drag.preview.append(
+      drag.card.querySelector(".section-code").cloneNode(true),
+      getSection(drag.id).name
+    );
+    applyCardStyle(getSection(drag.id), drag.preview);
+    document.body.append(drag.preview);
+    document.body.classList.add("dragging");
+    drag.card.classList.add("is-dragging");
+    scrollDuringDrag();
+  }
+}
+
+function finishDrag(event) {
+  if (drag?.pointer !== event.pointerId) return;
+  if (drag.active && event.type === "pointerup") {
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    markDropTarget();
+  }
+  const { id, card, target, handle, pointer, preview } = drag;
+  drag = null;
+  if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
+  cancelAnimationFrame(gestureFrame);
+  preview?.remove();
+  card.classList.remove("is-dragging");
+  target?.classList.remove("drop-target");
+  document.body.classList.remove("dragging");
+  if (event.type === "pointerup" && target) {
+    const position = sections.findIndex((section) => section.id === target.dataset.section);
+    moveSection(id, position);
+  }
+}
+
+function setPresentation(active) {
+  presentation = active;
+  document.body.classList.toggle("presentation", active);
+  if (active) setMode("read");
+  const button = $("#fullscreen");
+  const label = active ? "Salir de pantalla completa" : "Pantalla completa";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-pressed", String(active));
+  button.querySelector(".icon").textContent = active ? "fullscreen_exit" : "fullscreen";
+}
+
+async function togglePresentation() {
+  if (presentation) {
+    if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+    setPresentation(false);
+    return;
+  }
+  setPresentation(true);
+  await document.documentElement.requestFullscreen?.().catch(() => {});
+}
+
+function registerControls() {
+  for (const button of document.querySelectorAll("[data-mode]")) {
+    button.addEventListener("click", () => setMode(button.dataset.mode));
+  }
+  $("#zoom-out").addEventListener("click", () => setZoom(zoom - 10));
+  $("#zoom-in").addEventListener("click", () => setZoom(zoom + 10));
+  $("#fullscreen").addEventListener("click", togglePresentation);
+  document.addEventListener("fullscreenchange", () => {
+    if (!document.fullscreenElement && presentation) setPresentation(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && presentation && !document.fullscreenElement) setPresentation(false);
+  });
+
+  setupPalette($("#background-options"), "background", "Fondo");
+  setupPalette($("#text-options"), "textColor", "Color de letra");
+  $("#font-down").addEventListener("click", () => changeFontSize(-10));
+  $("#font-up").addEventListener("click", () => changeFontSize(10));
+  $("#move-up").addEventListener("click", () => moveFromEditor(-1));
+  $("#move-down").addEventListener("click", () => moveFromEditor(1));
+  $("#reset-section").addEventListener("click", () => {
+    const original = song.sections.find((section) => section.id === editingId);
+    updateAppearance(original.appearance, original.width);
+  });
+  $("#width-options").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-width]");
+    if (button) updateAppearance({}, Number(button.dataset.width));
+  });
+
+  dialog.addEventListener("close", () => {
+    cards.get(editingId)?.querySelector(".customize").focus({ preventScroll: true });
+    editingId = null;
+  });
+  board.addEventListener("click", (event) => {
+    const button = event.target.closest(".customize");
+    if (button) openEditor(button.closest(".section-card").dataset.section);
+  });
+  board.addEventListener("keydown", (event) => {
+    const handle = event.target.closest(".drag-handle");
+    const directions = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
+    const direction = directions[event.key];
+    if (!handle || !direction) return;
+    event.preventDefault();
+    const id = handle.closest(".section-card").dataset.section;
+    const position = sections.findIndex((section) => section.id === id);
+    if (moveSection(id, position + direction)) cards.get(id).querySelector(".drag-handle").focus();
+  });
+  board.addEventListener("pointerdown", startDrag);
+  board.addEventListener("pointermove", updateDrag);
+  board.addEventListener("pointerup", finishDrag);
+  board.addEventListener("pointercancel", finishDrag);
+  board.addEventListener("lostpointercapture", finishDrag);
+}
+
+async function initialize() {
+  try {
+    const response = await fetch("song.json");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    song = await response.json();
+    const preferences = loadPreferences();
+    hasSavedChanges = Array.isArray(preferences.layout);
+    sections = restoreSections(preferences);
+    renderSong();
+    renderCards();
+    setZoom(preferences.zoom, false);
+    registerControls();
+    setFooter();
+    $("#header-controls").hidden = false;
+    $("#song").hidden = false;
+    $("#load-message").hidden = true;
+  } catch (error) {
+    $("#load-message").textContent = "No se pudo cargar el cifrado. Recarga la página para intentarlo de nuevo.";
+    console.error(error);
+  }
+}
+
+initialize();
