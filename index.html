@@ -64,6 +64,7 @@
               <output id="zoom-level" aria-live="polite">100%</output>
               <button type="button" id="zoom-in" title="Aumentar el cifrado" aria-label="Aumentar el cifrado">A+</button>
             </div>
+            <button type="button" class="done-button" id="add-block" aria-haspopup="dialog" aria-controls="block-dialog" hidden><span class="icon" aria-hidden="true">add</span> Añadir bloque</button>
           </div>
         </div>
         <div class="sections" id="sections"></div>
@@ -112,6 +113,30 @@
       <button class="done-button" type="submit"><span id="create-submit-label"></span> <span class="icon" aria-hidden="true">add</span></button>
     </form>
     <p id="menu-status" class="navigation-status" role="status" hidden></p>
+  </dialog>
+
+  <dialog id="block-dialog" aria-labelledby="block-title">
+    <form id="block-form" class="editor" novalidate>
+      <div class="editor-heading">
+        <h2 id="block-title">Nuevo bloque</h2>
+        <button type="button" class="icon-button" data-close-block aria-label="Cerrar creador"><span class="icon" aria-hidden="true">close</span></button>
+      </div>
+      <div class="create-form block-fields">
+        <div>
+          <label for="block-name">Nombre del bloque</label>
+          <input id="block-name" type="text" placeholder="Ej. Intro" autocomplete="off" aria-describedby="block-error" required>
+        </div>
+        <div>
+          <label for="block-measures">Compases</label>
+          <input id="block-measures" type="number" inputmode="numeric" min="1" max="64" step="1" value="4" aria-describedby="block-error" required>
+        </div>
+        <p id="block-error" class="create-error" role="alert" hidden></p>
+      </div>
+      <div class="editor-actions">
+        <button type="button" class="reset-button" data-close-block>Cancelar</button>
+        <button type="submit" class="done-button">Crear bloque <span class="icon" aria-hidden="true">add</span></button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="section-dialog" aria-labelledby="dialog-title">

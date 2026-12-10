@@ -10,6 +10,7 @@ const menuItemTemplate = $("#menu-item-template");
 const cards = new Map();
 const sessionBands = new Map();
 const sessionSongs = new Map();
+const pendingBlocks = new Map();
 
 const palette = [
   { name: "Violeta", background: "#1b142c", textColor: "#c4a1ff" },
@@ -26,6 +27,7 @@ const colorPattern = /^#[0-9a-f]{6}$/i;
 const activeSongKey = "neonbook:active-song";
 const bandStoragePrefix = "neonbook:band:";
 const songStoragePrefix = "neonbook:created-song:";
+const blockStoragePrefix = "neonbook:created-block:";
 const menuTitles = {
   home: "Menú",
   bands: "Bandas",
@@ -77,12 +79,43 @@ function savePreferences() {
   const layout = sections.map(({ id, width, appearance }) => ({ id, width, ...appearance }));
   hasSavedChanges = true;
   try {
+    const prefix = blockKeyPrefix(song.id);
+    for (const [key, value] of pendingBlocks) {
+      if (!key.startsWith(prefix)) continue;
+      localStorage.setItem(blockStoragePrefix + key, value);
+      pendingBlocks.delete(key);
+    }
     localStorage.setItem(`neonbook:${song.id}`, JSON.stringify({ layout, zoom }));
     storageAvailable = true;
   } catch {
     storageAvailable = false;
   }
   setFooter();
+}
+
+function blockKeyPrefix(songId) {
+  return `${encodeURIComponent(songId)}:`;
+}
+
+function createdBlocks(songId) {
+  const prefix = blockKeyPrefix(songId);
+  const blocks = [];
+  for (const [key, value] of storedEntries(blockStoragePrefix, pendingBlocks)) {
+    if (!key.startsWith(prefix)) continue;
+    try {
+      const block = JSON.parse(value);
+      if (typeof block?.id !== "string" || key !== prefix + block.id) continue;
+      const { name, code, width, appearance, measures } = block;
+      if (typeof name !== "string" || typeof code !== "string" || !widthOptions.includes(width)) continue;
+      if (!colorPattern.test(appearance?.background) || !colorPattern.test(appearance?.textColor)) continue;
+      if (!Number.isFinite(appearance.fontSize) || !Array.isArray(measures)) continue;
+      if (!measures.every((measure) => Array.isArray(measure) && measure.every((chord) => typeof chord === "string"))) continue;
+      blocks.push(block);
+    } catch {
+      // Leave other blocks available if one saved record is invalid.
+    }
+  }
+  return blocks.sort((first, second) => first.id.localeCompare(second.id));
 }
 
 function restoreSections(preferences) {
@@ -106,6 +139,22 @@ function restoreSections(preferences) {
   return [...ordered, ...remaining.values()];
 }
 
+function renderChartControls() {
+  const empty = sections.length === 0;
+  const actions = $(".chart-actions");
+  const addBlock = $("#add-block");
+  const canCreate = mode === "edit" && Boolean(addBlock && $("#block-dialog"));
+  if (addBlock) addBlock.hidden = !canCreate;
+  actions.hidden = empty && !canCreate;
+  actions.querySelector(".zoom").hidden = empty;
+  $("#edit-hint").hidden = mode !== "edit" || sections.length < 2;
+  const emptyMessage = $("#chart-empty");
+  if (emptyMessage) {
+    emptyMessage.hidden = !empty;
+    emptyMessage.textContent = canCreate ? "Añade el primer bloque para empezar el cifrado." : emptyChartMessage;
+  }
+}
+
 function renderSong() {
   $("#song-title").textContent = song.title;
   $("#song-artist").textContent = song.artist;
@@ -117,21 +166,19 @@ function renderSong() {
   $("#song-meter").textContent = song.meter ?? "—";
   $(".song-details").hidden = !song.key && !song.tempo && !song.meter;
   document.title = `${song.title} · NeonBook`;
-  const total = song.sections.reduce((count, section) => count + section.measures.length, 0);
+  const total = sections.reduce((count, section) => count + section.measures.length, 0);
   const summary = $("#chart-summary");
-  summary.textContent = `${plural(song.sections.length, "sección", "secciones")} · ${plural(total, "compás", "compases")}`;
-  const empty = song.sections.length === 0;
-  summary.hidden = empty;
-  $(".chart-actions").hidden = empty;
-  const emptyMessage = $("#chart-empty");
-  if (emptyMessage) emptyMessage.hidden = !empty;
+  summary.textContent = `${plural(sections.length, "sección", "secciones")} · ${plural(total, "compás", "compases")}`;
+  summary.hidden = sections.length === 0;
+  renderChartControls();
 }
 
 function showSong(data) {
-  song = data;
+  song = { ...data, sections: [...data.sections, ...createdBlocks(data.id)] };
   const preferences = loadPreferences();
-  hasSavedChanges = Array.isArray(preferences.layout);
-  storageAvailable = true;
+  const prefix = blockKeyPrefix(song.id);
+  storageAvailable = !Array.from(pendingBlocks.keys()).some((key) => key.startsWith(prefix));
+  hasSavedChanges = Array.isArray(preferences.layout) || !storageAvailable;
   sections = restoreSections(preferences);
   renderSong();
   renderCards();
@@ -176,7 +223,7 @@ function setMode(value) {
   for (const button of document.querySelectorAll("[data-mode]")) {
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   }
-  $("#edit-hint").hidden = mode !== "edit";
+  renderChartControls();
   setFooter();
 }
 
@@ -191,11 +238,13 @@ function isLightColor(hex) {
 function applyCardStyle(section, card) {
   const { background, textColor, fontSize } = section.appearance;
   const light = isLightColor(background);
+  const measureColumns = section.width === 2 ? 2 : 4;
+  card.dataset.measureColumns = measureColumns;
   card.style.setProperty("--card-fill", background);
   card.style.setProperty("--card-color", textColor);
   card.style.setProperty("--card-zoom", fontSize / 100);
   card.style.setProperty("--card-width", section.width);
-  card.style.setProperty("--measure-columns", section.width === 2 ? 2 : 4);
+  card.style.setProperty("--measure-columns", measureColumns);
   card.style.setProperty("--card-ink", light ? "#15121b" : "#f4f0fa");
   card.style.setProperty("--card-meta", light ? "#322b40" : "#b7b0c4");
 }
@@ -785,8 +834,95 @@ function registerMenu() {
   });
 }
 
+function createBlock(name, count) {
+  const nonce = crypto.getRandomValues(new Uint32Array(2)).join("-");
+  const id = `local-block-${Date.now().toString(36)}-${nonce}`;
+  const words = name.split(/\s+/u);
+  const code = words.length === 1
+    ? Array.from(name).slice(0, 2).join("")
+    : words.slice(0, 3).map((word) => Array.from(word)[0]).join("");
+  const { background, textColor } = palette[sections.length % palette.length];
+  let width = 4;
+  if (count < 3) width = 2;
+  else if (count > 4) width = 6;
+  const block = {
+    id,
+    name,
+    code: code.toLocaleUpperCase("es"),
+    width,
+    appearance: { background, textColor, fontSize: 100 },
+    measures: Array.from({ length: count }, () => [])
+  };
+
+  pendingBlocks.set(blockKeyPrefix(song.id) + id, JSON.stringify(block));
+  song.sections.push(block);
+  sections.push({ ...block, appearance: { ...block.appearance } });
+  savePreferences();
+  renderSong();
+  renderCards();
+  $("#announcement").textContent = `Se añadió el bloque «${name}».`;
+  return cards.get(id);
+}
+
+function registerBlockCreator() {
+  const opener = $("#add-block");
+  const blockDialog = $("#block-dialog");
+  if (!opener || !blockDialog) return;
+  const form = $("#block-form");
+  const nameInput = $("#block-name");
+  const measuresInput = $("#block-measures");
+  const error = $("#block-error");
+  const min = Number(measuresInput.min);
+  const max = Number(measuresInput.max);
+
+  function clearError() {
+    error.textContent = "";
+    error.hidden = true;
+    nameInput.removeAttribute("aria-invalid");
+    measuresInput.removeAttribute("aria-invalid");
+  }
+
+  function showError(field, message) {
+    error.textContent = message;
+    error.hidden = false;
+    field.setAttribute("aria-invalid", "true");
+    field.focus();
+  }
+
+  opener.addEventListener("click", () => {
+    if (mode !== "edit") return;
+    form.reset();
+    clearError();
+    blockDialog.showModal();
+    nameInput.focus();
+  });
+  form.addEventListener("input", clearError);
+  for (const button of blockDialog.querySelectorAll("[data-close-block]")) {
+    button.addEventListener("click", () => blockDialog.close());
+  }
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (mode !== "edit" || !blockDialog.open) return;
+    const name = nameInput.value.trim().normalize("NFC");
+    if (!name) {
+      showError(nameInput, "Escribe el nombre del bloque.");
+      return;
+    }
+    const count = measuresInput.valueAsNumber;
+    if (!Number.isInteger(count) || count < min || count > max) {
+      showError(measuresInput, `Escribe un número entero de compases entre ${min} y ${max}.`);
+      return;
+    }
+    const card = createBlock(name, count);
+    blockDialog.close();
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "nearest" });
+  });
+}
+
 function registerControls() {
   registerMenu();
+  registerBlockCreator();
   for (const button of document.querySelectorAll("[data-mode]")) {
     button.addEventListener("click", () => setMode(button.dataset.mode));
   }
