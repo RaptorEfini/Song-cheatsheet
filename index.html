@@ -104,6 +104,12 @@
       </li>
     </ul>
     <ul class="navigation-list" id="menu-list" aria-labelledby="menu-title" hidden></ul>
+    <form class="band-form" id="band-form" novalidate hidden>
+      <label for="band-name">Nombre de la banda</label>
+      <input id="band-name" name="bandName" type="text" autocomplete="off" autocapitalize="words" aria-describedby="band-error" required>
+      <p class="band-error" id="band-error" role="alert" hidden></p>
+      <button class="done-button" type="submit">Crear banda <span class="icon" aria-hidden="true">add</span></button>
+    </form>
     <p id="menu-status" class="navigation-status" role="status" hidden></p>
   </dialog>
 
@@ -154,6 +160,15 @@
       </div>
     </form>
   </dialog>
+
+  <template id="band-action-template">
+    <li>
+      <button type="button" class="navigation-item band-create-action" id="band-create-action">
+        <span class="navigation-icon icon" aria-hidden="true">add</span>
+        <span class="navigation-title">Crear banda</span>
+      </button>
+    </li>
+  </template>
 
   <template id="menu-item-template">
     <li>

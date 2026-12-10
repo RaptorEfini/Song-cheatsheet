@@ -3,9 +3,12 @@ const board = $("#sections");
 const dialog = $("#section-dialog");
 const menuDialog = $("#menu-dialog");
 const menuList = $("#menu-list");
+const bandForm = $("#band-form");
+const bandNameInput = $("#band-name");
 const sectionTemplate = $("#card-template");
 const menuItemTemplate = $("#menu-item-template");
 const cards = new Map();
+const sessionBands = new Map();
 
 const palette = [
   { name: "Violeta", background: "#1b142c", textColor: "#c4a1ff" },
@@ -20,7 +23,8 @@ const widthOptions = [2, 4, 6];
 const limits = { fontSize: [80, 150], zoom: [80, 150] };
 const colorPattern = /^#[0-9a-f]{6}$/i;
 const activeSongKey = "neonbook:active-song";
-const menuTitles = { home: "Menú", bands: "Bandas", songs: "Canciones", sections: "Secciones" };
+const bandStoragePrefix = "neonbook:band:";
+const menuTitles = { home: "Menú", bands: "Bandas", newBand: "Nueva banda", songs: "Canciones", sections: "Secciones" };
 
 let catalog = [];
 let song;
@@ -500,24 +504,93 @@ function songMenuItem(entry) {
   return item;
 }
 
-function bandMenuItems() {
+function bandKey(name) {
+  return name.trim().toLocaleLowerCase("es").normalize("NFC");
+}
+
+function customBands() {
+  const bands = new Map(sessionBands);
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith(bandStoragePrefix)) continue;
+      const name = localStorage.getItem(key);
+      if (name) bands.set(bandKey(name), name);
+    }
+  } catch {
+    // The menu can use session data when local storage is unavailable.
+  }
+  return bands;
+}
+
+function getBands() {
   const bands = new Map();
   for (const entry of catalog) {
-    if (!bands.has(entry.artist)) bands.set(entry.artist, []);
-    bands.get(entry.artist).push(entry);
+    const key = bandKey(entry.artist);
+    if (!bands.has(key)) bands.set(key, { name: entry.artist, songs: [] });
+    bands.get(key).songs.push(entry);
+  }
+  for (const [key, name] of customBands()) {
+    if (!bands.has(key)) bands.set(key, { name, songs: [] });
+  }
+  return bands;
+}
+
+function bandMenuItem(band) {
+  const { name, songs } = band;
+  const item = makeMenuItem(name, plural(songs.length, "canción", "canciones"));
+  const button = item.firstElementChild;
+  const icon = item.querySelector(".navigation-icon");
+  icon.classList.add("icon");
+  icon.textContent = "library_music";
+  item.querySelector(".navigation-end").textContent = "chevron_right";
+  button.dataset.band = bandKey(name);
+  button.addEventListener("click", () => showMenuView("songs", band));
+  return item;
+}
+
+function bandMenuItems() {
+  const items = Array.from(getBands().values(), bandMenuItem);
+  // The installed PWA can still be showing an earlier HTML shell during an update.
+  const action = $("#band-action-template")?.content.firstElementChild.cloneNode(true);
+  if (action) {
+    action.firstElementChild.addEventListener("click", () => showMenuView("newBand"));
+    items.unshift(action);
+  }
+  return items;
+}
+
+function bandButton(name) {
+  const key = bandKey(name);
+  return Array.from(menuList.querySelectorAll("[data-band]")).find((button) => button.dataset.band === key);
+}
+
+function setBandError(message = "") {
+  const error = $("#band-error");
+  error.textContent = message;
+  error.hidden = !message;
+  bandNameInput.setAttribute("aria-invalid", String(Boolean(message)));
+}
+
+function createBand(event) {
+  event.preventDefault();
+  const name = bandNameInput.value.trim().normalize("NFC");
+  const key = bandKey(name);
+  if (!key || getBands().has(key)) {
+    setBandError(key ? "Ya existe una banda con ese nombre." : "Escribe el nombre de la banda.");
+    bandNameInput.focus();
+    return;
   }
 
-  return Array.from(bands, ([name, songs]) => {
-    const item = makeMenuItem(name, plural(songs.length, "canción", "canciones"));
-    const button = item.firstElementChild;
-    const icon = item.querySelector(".navigation-icon");
-    icon.classList.add("icon");
-    icon.textContent = "library_music";
-    item.querySelector(".navigation-end").textContent = "chevron_right";
-    button.dataset.band = name;
-    button.addEventListener("click", () => showMenuView("songs", { name, songs }));
-    return item;
-  });
+  sessionBands.set(key, name);
+  let message = "Banda creada.";
+  try {
+    localStorage.setItem(bandStoragePrefix + key, name);
+  } catch {
+    message = "Banda creada para esta sesión. El navegador no permitió guardarla.";
+  }
+  showMenuView("bands");
+  setMenuStatus(message);
+  bandButton(name)?.focus();
 }
 
 function sectionMenuItem(section) {
@@ -542,6 +615,7 @@ function showMenuView(name, band = null) {
   setMenuStatus("");
   menuView = { name, band };
   const home = name === "home";
+  const creatingBand = name === "newBand";
   const title = $("#menu-title");
   const context = $("#menu-context");
   title.textContent = menuTitles[name];
@@ -549,15 +623,17 @@ function showMenuView(name, band = null) {
   context.hidden = !band;
   const back = $("#menu-back");
   back.hidden = home;
-  back.setAttribute("aria-label", band ? "Volver a bandas" : "Volver al menú");
+  back.setAttribute("aria-label", band || creatingBand ? "Volver a bandas" : "Volver al menú");
   $("#menu-home").hidden = !home;
-  menuList.hidden = home;
+  menuList.hidden = home || creatingBand;
+  if (bandForm) bandForm.hidden = !creatingBand;
   switch (name) {
     case "bands":
       menuList.replaceChildren(...bandMenuItems());
       break;
     case "songs":
       menuList.replaceChildren(...band.songs.map(songMenuItem));
+      if (band.songs.length === 0) setMenuStatus("Todavía no hay canciones en esta banda.");
       break;
     case "sections":
       menuList.replaceChildren(...sections.map(sectionMenuItem));
@@ -565,17 +641,23 @@ function showMenuView(name, band = null) {
     default:
       menuList.replaceChildren();
   }
+  if (creatingBand) {
+    bandForm.reset();
+    setBandError();
+  }
   menuDialog.scrollTop = 0;
-  if (menuDialog.open) title.focus({ preventScroll: true });
+  if (menuDialog.open) {
+    const target = creatingBand ? bandNameInput : title;
+    target.focus({ preventScroll: !creatingBand });
+  }
 }
 
 function goBackInMenu() {
   const { name, band } = menuView;
-  if (name === "songs") {
+  if (name === "songs" || name === "newBand") {
     showMenuView("bands");
-    const previousBand = Array.from(menuList.querySelectorAll("[data-band]"))
-      .find((button) => button.dataset.band === band.name);
-    previousBand?.focus();
+    const previous = band ? bandButton(band.name) : $("#band-create-action");
+    previous?.focus();
   } else {
     showMenuView("home");
     menuDialog.querySelector(`[data-menu-view="${name}"]`)?.focus();
@@ -594,6 +676,8 @@ function registerMenu() {
     item.addEventListener("click", () => showMenuView(item.dataset.menuView));
   }
   $("#menu-back").addEventListener("click", goBackInMenu);
+  bandForm?.addEventListener("submit", createBand);
+  bandNameInput?.addEventListener("input", () => setBandError());
   menuDialog.addEventListener("close", () => {
     cancelSongRequest();
     toggle.setAttribute("aria-expanded", "false");
