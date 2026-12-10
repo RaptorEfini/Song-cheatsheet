@@ -76,19 +76,22 @@
     <p id="announcement" class="visually-hidden" role="status"></p>
   </main>
 
-  <dialog class="navigation-dialog" id="menu-dialog" aria-labelledby="menu-title">
+  <dialog class="navigation-dialog" id="menu-dialog" aria-labelledby="menu-title" aria-describedby="menu-context">
     <header class="navigation-heading">
       <button type="button" class="icon-button" id="menu-back" aria-label="Volver al menú" hidden><span class="icon" aria-hidden="true">arrow_back</span></button>
-      <h2 id="menu-title" tabindex="-1">Menú</h2>
+      <div class="navigation-heading-copy">
+        <h2 id="menu-title" tabindex="-1">Menú</h2>
+        <p class="navigation-detail" id="menu-context" hidden></p>
+      </div>
       <form method="dialog">
         <button type="submit" class="icon-button" aria-label="Cerrar menú"><span class="icon" aria-hidden="true">close</span></button>
       </form>
     </header>
     <ul class="navigation-list" id="menu-home">
       <li>
-        <button type="button" class="navigation-item" data-menu-view="songs">
+        <button type="button" class="navigation-item" data-menu-view="bands">
           <span class="navigation-icon icon" aria-hidden="true">library_music</span>
-          <span class="navigation-title">Canciones</span>
+          <span class="navigation-title">Bandas</span>
           <span class="navigation-end icon" aria-hidden="true">chevron_right</span>
         </button>
       </li>

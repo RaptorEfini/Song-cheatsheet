@@ -20,10 +20,11 @@ const widthOptions = [2, 4, 6];
 const limits = { fontSize: [80, 150], zoom: [80, 150] };
 const colorPattern = /^#[0-9a-f]{6}$/i;
 const activeSongKey = "neonbook:active-song";
-const menuTitles = { home: "Menú", songs: "Canciones", sections: "Secciones" };
+const menuTitles = { home: "Menú", bands: "Bandas", songs: "Canciones", sections: "Secciones" };
 
 let catalog = [];
 let song;
+let menuView = { name: "home", band: null };
 let songRequest = null;
 let sections = [];
 let zoom = 100;
@@ -486,7 +487,7 @@ function makeMenuItem(title, detail) {
 }
 
 function songMenuItem(entry) {
-  const item = makeMenuItem(entry.title, `${entry.artist} · ${entry.style}`);
+  const item = makeMenuItem(entry.title, entry.style);
   const button = item.firstElementChild;
   const icon = item.querySelector(".navigation-icon");
   icon.classList.add("icon");
@@ -497,6 +498,26 @@ function songMenuItem(entry) {
   }
   button.addEventListener("click", () => selectSong(entry));
   return item;
+}
+
+function bandMenuItems() {
+  const bands = new Map();
+  for (const entry of catalog) {
+    if (!bands.has(entry.artist)) bands.set(entry.artist, []);
+    bands.get(entry.artist).push(entry);
+  }
+
+  return Array.from(bands, ([name, songs]) => {
+    const item = makeMenuItem(name, plural(songs.length, "canción", "canciones"));
+    const button = item.firstElementChild;
+    const icon = item.querySelector(".navigation-icon");
+    icon.classList.add("icon");
+    icon.textContent = "library_music";
+    item.querySelector(".navigation-end").textContent = "chevron_right";
+    button.dataset.band = name;
+    button.addEventListener("click", () => showMenuView("songs", { name, songs }));
+    return item;
+  });
 }
 
 function sectionMenuItem(section) {
@@ -516,21 +537,49 @@ function sectionMenuItem(section) {
   return item;
 }
 
-function showMenuView(view) {
+function showMenuView(name, band = null) {
   cancelSongRequest();
   setMenuStatus("");
-  const home = view === "home";
-  menuList.dataset.view = view;
+  menuView = { name, band };
+  const home = name === "home";
   const title = $("#menu-title");
-  title.textContent = menuTitles[view];
-  $("#menu-back").hidden = home;
+  const context = $("#menu-context");
+  title.textContent = menuTitles[name];
+  context.textContent = band?.name ?? "";
+  context.hidden = !band;
+  const back = $("#menu-back");
+  back.hidden = home;
+  back.setAttribute("aria-label", band ? "Volver a bandas" : "Volver al menú");
   $("#menu-home").hidden = !home;
   menuList.hidden = home;
-  if (!home) {
-    menuList.replaceChildren(...(view === "songs" ? catalog.map(songMenuItem) : sections.map(sectionMenuItem)));
+  switch (name) {
+    case "bands":
+      menuList.replaceChildren(...bandMenuItems());
+      break;
+    case "songs":
+      menuList.replaceChildren(...band.songs.map(songMenuItem));
+      break;
+    case "sections":
+      menuList.replaceChildren(...sections.map(sectionMenuItem));
+      break;
+    default:
+      menuList.replaceChildren();
   }
   menuDialog.scrollTop = 0;
   if (menuDialog.open) title.focus({ preventScroll: true });
+}
+
+function goBackInMenu() {
+  const { name, band } = menuView;
+  if (name === "songs") {
+    showMenuView("bands");
+    const previousBand = Array.from(menuList.querySelectorAll("[data-band]"))
+      .find((button) => button.dataset.band === band.name);
+    previousBand?.focus();
+  } else {
+    showMenuView("home");
+    menuDialog.querySelector(`[data-menu-view="${name}"]`)?.focus();
+  }
 }
 
 function registerMenu() {
@@ -544,11 +593,7 @@ function registerMenu() {
   for (const item of document.querySelectorAll("[data-menu-view]")) {
     item.addEventListener("click", () => showMenuView(item.dataset.menuView));
   }
-  $("#menu-back").addEventListener("click", () => {
-    const previous = menuList.dataset.view;
-    showMenuView("home");
-    menuDialog.querySelector(`[data-menu-view="${previous}"]`)?.focus();
-  });
+  $("#menu-back").addEventListener("click", goBackInMenu);
   menuDialog.addEventListener("close", () => {
     cancelSongRequest();
     toggle.setAttribute("aria-expanded", "false");
