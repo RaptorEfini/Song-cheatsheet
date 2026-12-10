@@ -215,6 +215,13 @@ h1 {
 .chart-heading h2 { font-size: 1.55rem; line-height: 1.1; font-weight: 600; letter-spacing: -.045em; }
 .chart-heading p, #edit-hint { color: var(--muted); font: 400 .69rem/1.5 var(--mono); }
 .chart-actions { gap: 12px; }
+.chart-empty {
+  padding: 19px 16px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  background: var(--surface);
+}
 .zoom {
   display: flex;
   align-items: center;
@@ -463,7 +470,7 @@ body:has(.navigation-dialog[open]) { overflow: hidden; }
   border-color: #4b6136;
   background: #20281b;
 }
-.band-create-action {
+.create-action {
   --navigation-icon-bg: #343f24;
   --navigation-icon-ink: var(--accent);
   border-color: #4b6136;
@@ -493,9 +500,9 @@ body:has(.navigation-dialog[open]) { overflow: hidden; }
 .navigation-item[aria-current="true"] .navigation-end { color: var(--accent); }
 .navigation-status { margin-top: 12px; color: #c6bdd4; font-size: .85rem; }
 
-.band-form { display: grid; gap: 10px; }
-.band-form label { font-size: .9rem; font-weight: 600; }
-.band-form input {
+.create-form { display: grid; gap: 10px; }
+.create-form label { font-size: .9rem; font-weight: 600; }
+.create-form input {
   width: 100%;
   min-height: 46px;
   padding: 8px 12px;
@@ -505,9 +512,9 @@ body:has(.navigation-dialog[open]) { overflow: hidden; }
   color: var(--text);
   font-size: 1rem;
 }
-.band-form input[aria-invalid="true"] { border-color: #f1a3bb; }
-.band-error { color: #f1a3bb; font-size: .84rem; }
-.band-form .done-button { justify-self: end; margin-top: 5px; }
+.create-form input[aria-invalid="true"] { border-color: #f1a3bb; }
+.create-error { color: #f1a3bb; font-size: .84rem; }
+.create-form .done-button { justify-self: end; margin-top: 5px; }
 
 .editor { display: grid; gap: 17px; padding: 24px; }
 .editor-heading, .editor-controls, .editor-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

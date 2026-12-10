@@ -3,12 +3,13 @@ const board = $("#sections");
 const dialog = $("#section-dialog");
 const menuDialog = $("#menu-dialog");
 const menuList = $("#menu-list");
-const bandForm = $("#band-form");
-const bandNameInput = $("#band-name");
+const createForm = $("#create-form") ?? $("#band-form");
+const createName = createForm?.querySelector("input");
 const sectionTemplate = $("#card-template");
 const menuItemTemplate = $("#menu-item-template");
 const cards = new Map();
 const sessionBands = new Map();
+const sessionSongs = new Map();
 
 const palette = [
   { name: "Violeta", background: "#1b142c", textColor: "#c4a1ff" },
@@ -24,7 +25,16 @@ const limits = { fontSize: [80, 150], zoom: [80, 150] };
 const colorPattern = /^#[0-9a-f]{6}$/i;
 const activeSongKey = "neonbook:active-song";
 const bandStoragePrefix = "neonbook:band:";
-const menuTitles = { home: "Menú", bands: "Bandas", newBand: "Nueva banda", songs: "Canciones", sections: "Secciones" };
+const songStoragePrefix = "neonbook:created-song:";
+const menuTitles = {
+  home: "Menú",
+  bands: "Bandas",
+  newBand: "Nueva banda",
+  songs: "Canciones",
+  newSong: "Nueva canción",
+  sections: "Secciones"
+};
+const emptyChartMessage = "Esta canción aún no tiene cifrado.";
 
 let catalog = [];
 let song;
@@ -99,13 +109,22 @@ function restoreSections(preferences) {
 function renderSong() {
   $("#song-title").textContent = song.title;
   $("#song-artist").textContent = song.artist;
-  $("#song-style").textContent = song.style;
-  $("#song-key").textContent = song.key;
-  $("#song-tempo").textContent = song.tempo;
-  $("#song-meter").textContent = song.meter;
+  $("#song-style").textContent = song.style ?? "";
+  $("#song-style").hidden = !song.style;
+  $(".song-credit .separator").hidden = !song.style;
+  $("#song-key").textContent = song.key ?? "—";
+  $("#song-tempo").textContent = song.tempo ?? "—";
+  $("#song-meter").textContent = song.meter ?? "—";
+  $(".song-details").hidden = !song.key && !song.tempo && !song.meter;
   document.title = `${song.title} · NeonBook`;
   const total = song.sections.reduce((count, section) => count + section.measures.length, 0);
-  $("#chart-summary").textContent = `${plural(song.sections.length, "sección", "secciones")} · ${plural(total, "compás", "compases")}`;
+  const summary = $("#chart-summary");
+  summary.textContent = `${plural(song.sections.length, "sección", "secciones")} · ${plural(total, "compás", "compases")}`;
+  const empty = song.sections.length === 0;
+  summary.hidden = empty;
+  $(".chart-actions").hidden = empty;
+  const emptyMessage = $("#chart-empty");
+  if (emptyMessage) emptyMessage.hidden = !empty;
 }
 
 function showSong(data) {
@@ -127,9 +146,9 @@ async function readJson(file, signal) {
 }
 
 async function readSong(entry, signal) {
-  const data = await readJson(entry.file, signal);
+  const data = entry.file ? await readJson(entry.file, signal) : entry;
   if (data.id !== entry.id || !Array.isArray(data.sections)) {
-    throw new Error(`Cifrado inválido: ${entry.file}`);
+    throw new Error(`Cifrado inválido: ${entry.id}`);
   }
   return data;
 }
@@ -486,13 +505,29 @@ async function selectSong(entry) {
 function makeMenuItem(title, detail) {
   const item = menuItemTemplate.content.firstElementChild.cloneNode(true);
   item.querySelector(".navigation-title").textContent = title;
-  item.querySelector(".navigation-detail").textContent = detail;
+  const description = item.querySelector(".navigation-detail");
+  description.textContent = detail;
+  description.hidden = !detail;
+  return item;
+}
+
+function creationMenuItem(id, title, activate) {
+  const item = makeMenuItem(title, "");
+  const button = item.firstElementChild;
+  const icon = item.querySelector(".navigation-icon");
+  icon.classList.add("icon");
+  icon.textContent = "add";
+  button.id = id;
+  button.classList.add("create-action");
+  button.addEventListener("click", activate);
   return item;
 }
 
 function songMenuItem(entry) {
-  const item = makeMenuItem(entry.title, entry.style);
+  const detail = entry.style ?? (entry.sections?.length === 0 ? "Sin cifrado" : "");
+  const item = makeMenuItem(entry.title, detail);
   const button = item.firstElementChild;
+  button.dataset.song = entry.id;
   const icon = item.querySelector(".navigation-icon");
   icon.classList.add("icon");
   icon.textContent = "music_note";
@@ -504,32 +539,57 @@ function songMenuItem(entry) {
   return item;
 }
 
-function bandKey(name) {
+function nameKey(name) {
   return name.trim().toLocaleLowerCase("es").normalize("NFC");
 }
 
-function customBands() {
-  const bands = new Map(sessionBands);
+function storedEntries(prefix, sessionEntries) {
+  const entries = new Map(sessionEntries);
   try {
     for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(bandStoragePrefix)) continue;
-      const name = localStorage.getItem(key);
-      if (name) bands.set(bandKey(name), name);
+      if (!key.startsWith(prefix)) continue;
+      const value = localStorage.getItem(key);
+      if (value) entries.set(key.slice(prefix.length), value);
     }
   } catch {
     // The menu can use session data when local storage is unavailable.
   }
-  return bands;
+  return entries;
+}
+
+function saveEntry(prefix, sessionEntries, key, value) {
+  sessionEntries.set(key, value);
+  try {
+    localStorage.setItem(prefix + key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function availableSongs() {
+  const songs = [...catalog];
+  for (const [id, value] of storedEntries(songStoragePrefix, sessionSongs)) {
+    try {
+      const chart = JSON.parse(value);
+      if (chart?.id === id && typeof chart.title === "string" && typeof chart.artist === "string" && Array.isArray(chart.sections)) {
+        songs.push(chart);
+      }
+    } catch {
+      // Keep other songs available if one saved entry is invalid.
+    }
+  }
+  return songs;
 }
 
 function getBands() {
   const bands = new Map();
-  for (const entry of catalog) {
-    const key = bandKey(entry.artist);
+  for (const entry of availableSongs()) {
+    const key = nameKey(entry.artist);
     if (!bands.has(key)) bands.set(key, { name: entry.artist, songs: [] });
     bands.get(key).songs.push(entry);
   }
-  for (const [key, name] of customBands()) {
+  for (const [key, name] of storedEntries(bandStoragePrefix, sessionBands)) {
     if (!bands.has(key)) bands.set(key, { name, songs: [] });
   }
   return bands;
@@ -543,54 +603,84 @@ function bandMenuItem(band) {
   icon.classList.add("icon");
   icon.textContent = "library_music";
   item.querySelector(".navigation-end").textContent = "chevron_right";
-  button.dataset.band = bandKey(name);
+  button.dataset.band = nameKey(name);
   button.addEventListener("click", () => showMenuView("songs", band));
   return item;
 }
 
 function bandMenuItems() {
   const items = Array.from(getBands().values(), bandMenuItem);
-  // The installed PWA can still be showing an earlier HTML shell during an update.
-  const action = $("#band-action-template")?.content.firstElementChild.cloneNode(true);
-  if (action) {
-    action.firstElementChild.addEventListener("click", () => showMenuView("newBand"));
-    items.unshift(action);
+  if (createForm) {
+    items.unshift(creationMenuItem("band-create-action", "Crear banda", () => showMenuView("newBand")));
+  }
+  return items;
+}
+
+function songMenuItems(band) {
+  const items = band.songs.map(songMenuItem);
+  // The installed PWA may still be showing the earlier form during an update.
+  if (createForm?.id === "create-form") {
+    items.unshift(creationMenuItem("song-create-action", "Crear canción", () => showMenuView("newSong", band)));
   }
   return items;
 }
 
 function bandButton(name) {
-  const key = bandKey(name);
+  const key = nameKey(name);
   return Array.from(menuList.querySelectorAll("[data-band]")).find((button) => button.dataset.band === key);
 }
 
-function setBandError(message = "") {
-  const error = $("#band-error");
+function setCreationError(message = "") {
+  const error = createForm.querySelector('[role="alert"]');
   error.textContent = message;
   error.hidden = !message;
-  bandNameInput.setAttribute("aria-invalid", String(Boolean(message)));
+  createName.setAttribute("aria-invalid", String(Boolean(message)));
+  if (message) createName.focus();
 }
 
-function createBand(event) {
-  event.preventDefault();
-  const name = bandNameInput.value.trim().normalize("NFC");
-  const key = bandKey(name);
-  if (!key || getBands().has(key)) {
-    setBandError(key ? "Ya existe una banda con ese nombre." : "Escribe el nombre de la banda.");
-    bandNameInput.focus();
+function createBand(name) {
+  const key = nameKey(name);
+  if (getBands().has(key)) {
+    setCreationError("Ya existe una banda con ese nombre.");
     return;
   }
 
-  sessionBands.set(key, name);
-  let message = "Banda creada.";
-  try {
-    localStorage.setItem(bandStoragePrefix + key, name);
-  } catch {
-    message = "Banda creada para esta sesión. El navegador no permitió guardarla.";
-  }
+  const saved = saveEntry(bandStoragePrefix, sessionBands, key, name);
   showMenuView("bands");
-  setMenuStatus(message);
+  setMenuStatus(saved ? "Banda creada." : "Banda creada para esta sesión. El navegador no permitió guardarla.");
   bandButton(name)?.focus();
+}
+
+function createSong(title, previousBand) {
+  const bandKey = nameKey(previousBand.name);
+  const band = getBands().get(bandKey) ?? previousBand;
+  const titleKey = nameKey(title);
+  if (band.songs.some((entry) => nameKey(entry.title) === titleKey)) {
+    setCreationError("Ya existe una canción con ese título en esta banda.");
+    return;
+  }
+
+  const id = `local-song:${JSON.stringify([bandKey, titleKey])}`;
+  const chart = { id, title, artist: band.name, sections: [] };
+  const saved = saveEntry(songStoragePrefix, sessionSongs, id, JSON.stringify(chart));
+  showMenuView("songs", { ...band, songs: [...band.songs, chart] });
+  setMenuStatus(saved ? "Canción creada." : "Canción creada para esta sesión. El navegador no permitió guardarla.");
+  Array.from(menuList.querySelectorAll("[data-song]"))
+    .find((button) => button.dataset.song === id)?.focus();
+}
+
+function submitCreation(event) {
+  event.preventDefault();
+  const { name, band } = menuView;
+  const value = createName.value.trim().normalize("NFC");
+  if (!value) {
+    const message = name === "newSong" ? "Escribe el título de la canción." : "Escribe el nombre de la banda.";
+    setCreationError(message);
+  } else if (name === "newSong") {
+    createSong(value, band);
+  } else {
+    createBand(value);
+  }
 }
 
 function sectionMenuItem(section) {
@@ -615,7 +705,8 @@ function showMenuView(name, band = null) {
   setMenuStatus("");
   menuView = { name, band };
   const home = name === "home";
-  const creatingBand = name === "newBand";
+  const creatingSong = name === "newSong";
+  const creating = name === "newBand" || creatingSong;
   const title = $("#menu-title");
   const context = $("#menu-context");
   title.textContent = menuTitles[name];
@@ -623,38 +714,48 @@ function showMenuView(name, band = null) {
   context.hidden = !band;
   const back = $("#menu-back");
   back.hidden = home;
-  back.setAttribute("aria-label", band || creatingBand ? "Volver a bandas" : "Volver al menú");
+  let backLabel = "Volver al menú";
+  if (creatingSong) backLabel = "Volver a canciones";
+  else if (band || creating) backLabel = "Volver a bandas";
+  back.setAttribute("aria-label", backLabel);
   $("#menu-home").hidden = !home;
-  menuList.hidden = home || creatingBand;
-  if (bandForm) bandForm.hidden = !creatingBand;
+  menuList.hidden = home || creating;
+  if (createForm) createForm.hidden = !creating;
   switch (name) {
     case "bands":
       menuList.replaceChildren(...bandMenuItems());
       break;
     case "songs":
-      menuList.replaceChildren(...band.songs.map(songMenuItem));
+      menuList.replaceChildren(...songMenuItems(band));
       if (band.songs.length === 0) setMenuStatus("Todavía no hay canciones en esta banda.");
       break;
     case "sections":
       menuList.replaceChildren(...sections.map(sectionMenuItem));
+      if (sections.length === 0) setMenuStatus(emptyChartMessage);
       break;
     default:
       menuList.replaceChildren();
   }
-  if (creatingBand) {
-    bandForm.reset();
-    setBandError();
+  if (creating) {
+    createForm.reset();
+    createForm.querySelector("label").textContent = creatingSong ? "Título de la canción" : "Nombre de la banda";
+    const submitLabel = $("#create-submit-label");
+    if (submitLabel) submitLabel.textContent = creatingSong ? "Crear canción" : "Crear banda";
+    setCreationError();
   }
   menuDialog.scrollTop = 0;
   if (menuDialog.open) {
-    const target = creatingBand ? bandNameInput : title;
-    target.focus({ preventScroll: !creatingBand });
+    const target = creating ? createName : title;
+    target.focus({ preventScroll: !creating });
   }
 }
 
 function goBackInMenu() {
   const { name, band } = menuView;
-  if (name === "songs" || name === "newBand") {
+  if (name === "newSong") {
+    showMenuView("songs", getBands().get(nameKey(band.name)) ?? band);
+    $("#song-create-action")?.focus();
+  } else if (name === "songs" || name === "newBand") {
     showMenuView("bands");
     const previous = band ? bandButton(band.name) : $("#band-create-action");
     previous?.focus();
@@ -676,8 +777,8 @@ function registerMenu() {
     item.addEventListener("click", () => showMenuView(item.dataset.menuView));
   }
   $("#menu-back").addEventListener("click", goBackInMenu);
-  bandForm?.addEventListener("submit", createBand);
-  bandNameInput?.addEventListener("input", () => setBandError());
+  createForm?.addEventListener("submit", submitCreation);
+  createName?.addEventListener("input", () => setCreationError());
   menuDialog.addEventListener("close", () => {
     cancelSongRequest();
     toggle.setAttribute("aria-expanded", "false");
@@ -744,7 +845,7 @@ async function initialize() {
     catalog = await readJson("songs.json");
     const first = catalog[0];
     const activeId = savedSongId();
-    const selected = catalog.find((entry) => entry.id === activeId) ?? first;
+    const selected = availableSongs().find((entry) => entry.id === activeId) ?? first;
     const initial = await readSong(selected).catch((error) => {
       if (selected === first) throw error;
       return readSong(first);
