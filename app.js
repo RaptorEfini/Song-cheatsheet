@@ -633,3 +633,10 @@ async function initialize() {
 }
 
 initialize();
+
+if ("serviceWorker" in navigator) {
+  const worker = new URL("service-worker.js", import.meta.url);
+  navigator.serviceWorker.register(worker, { updateViaCache: "none" }).catch((error) => {
+    console.warn("No se pudo preparar NeonBook para usarlo sin conexión.", error);
+  });
+}
