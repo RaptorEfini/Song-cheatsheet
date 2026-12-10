@@ -1,0 +1,23 @@
+[
+  {
+    "id": "medianoche-en-neon",
+    "title": "Medianoche en neón",
+    "artist": "Neon Quartet",
+    "style": "Bossa nova",
+    "file": "song.json"
+  },
+  {
+    "id": "luz-de-marea",
+    "title": "Luz de marea",
+    "artist": "Neon Quartet",
+    "style": "Jazz waltz",
+    "file": "songs/luz-de-marea.json"
+  },
+  {
+    "id": "ultimo-tren",
+    "title": "Último tren",
+    "artist": "Neon Quartet",
+    "style": "Swing",
+    "file": "songs/ultimo-tren.json"
+  }
+]

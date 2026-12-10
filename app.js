@@ -1,7 +1,10 @@
 const $ = (selector) => document.querySelector(selector);
 const board = $("#sections");
 const dialog = $("#section-dialog");
+const menuDialog = $("#menu-dialog");
+const menuList = $("#menu-list");
 const sectionTemplate = $("#card-template");
+const menuItemTemplate = $("#menu-item-template");
 const cards = new Map();
 
 const palette = [
@@ -16,8 +19,12 @@ const palette = [
 const widthOptions = [2, 4, 6];
 const limits = { fontSize: [80, 150], zoom: [80, 150] };
 const colorPattern = /^#[0-9a-f]{6}$/i;
+const activeSongKey = "neonbook:active-song";
+const menuTitles = { home: "Menú", songs: "Canciones", sections: "Secciones" };
 
+let catalog = [];
 let song;
+let songRequest = null;
 let sections = [];
 let zoom = 100;
 let mode = "read";
@@ -94,6 +101,40 @@ function renderSong() {
   document.title = `${song.title} · NeonBook`;
   const total = song.sections.reduce((count, section) => count + section.measures.length, 0);
   $("#chart-summary").textContent = `${plural(song.sections.length, "sección", "secciones")} · ${plural(total, "compás", "compases")}`;
+}
+
+function showSong(data) {
+  song = data;
+  const preferences = loadPreferences();
+  hasSavedChanges = Array.isArray(preferences.layout);
+  storageAvailable = true;
+  sections = restoreSections(preferences);
+  renderSong();
+  renderCards();
+  setZoom(preferences.zoom, false);
+  setFooter();
+}
+
+async function readJson(file, signal) {
+  const response = await fetch(file, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}: ${file}`);
+  return response.json();
+}
+
+async function readSong(entry, signal) {
+  const data = await readJson(entry.file, signal);
+  if (data.id !== entry.id || !Array.isArray(data.sections)) {
+    throw new Error(`Cifrado inválido: ${entry.file}`);
+  }
+  return data;
+}
+
+function savedSongId() {
+  try {
+    return localStorage.getItem(activeSongKey);
+  } catch {
+    return null;
+  }
 }
 
 function setZoom(value, persist = true) {
@@ -174,6 +215,7 @@ function renderCards() {
   for (const section of sections) {
     const card = sectionTemplate.content.firstElementChild.cloneNode(true);
     card.dataset.section = section.id;
+    card.tabIndex = -1;
     card.querySelector(".section-code").textContent = section.code;
     card.querySelector("h3").textContent = section.name;
     card.querySelector(".bar-count").textContent = plural(section.measures.length, "compás", "compases");
@@ -388,7 +430,133 @@ async function togglePresentation() {
   await document.documentElement.requestFullscreen?.().catch(() => {});
 }
 
+function setMenuStatus(message) {
+  const status = $("#menu-status");
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function cancelSongRequest() {
+  songRequest?.abort();
+  songRequest = null;
+  menuList.removeAttribute("aria-busy");
+}
+
+async function selectSong(entry) {
+  if (songRequest) return;
+  if (entry.id === song.id) {
+    menuDialog.close();
+    return;
+  }
+
+  const request = new AbortController();
+  songRequest = request;
+  menuList.setAttribute("aria-busy", "true");
+  setMenuStatus("Cargando canción…");
+  try {
+    const data = await readSong(entry, request.signal);
+    if (request.signal.aborted || !menuDialog.open) return;
+    showSong(data);
+    try {
+      localStorage.setItem(activeSongKey, song.id);
+    } catch {
+      // Song selection still works when the browser blocks storage.
+    }
+    menuDialog.close();
+    window.scrollTo(0, 0);
+    $("#announcement").textContent = `Canción seleccionada: ${song.title}.`;
+  } catch (error) {
+    if (!request.signal.aborted) {
+      setMenuStatus("No se pudo cargar la canción. Tócala de nuevo para reintentar.");
+      console.error(error);
+    }
+  } finally {
+    if (songRequest === request) {
+      songRequest = null;
+      menuList.removeAttribute("aria-busy");
+    }
+  }
+}
+
+function makeMenuItem(title, detail) {
+  const item = menuItemTemplate.content.firstElementChild.cloneNode(true);
+  item.querySelector(".navigation-title").textContent = title;
+  item.querySelector(".navigation-detail").textContent = detail;
+  return item;
+}
+
+function songMenuItem(entry) {
+  const item = makeMenuItem(entry.title, `${entry.artist} · ${entry.style}`);
+  const button = item.firstElementChild;
+  const icon = item.querySelector(".navigation-icon");
+  icon.classList.add("icon");
+  icon.textContent = "music_note";
+  if (entry.id === song.id) {
+    button.setAttribute("aria-current", "true");
+    item.querySelector(".navigation-end").textContent = "check";
+  }
+  button.addEventListener("click", () => selectSong(entry));
+  return item;
+}
+
+function sectionMenuItem(section) {
+  const item = makeMenuItem(section.name, plural(section.measures.length, "compás", "compases"));
+  const code = item.querySelector(".navigation-icon");
+  code.classList.add("navigation-code");
+  code.textContent = section.code;
+  code.style.setProperty("--navigation-icon-bg", section.appearance.background);
+  code.style.setProperty("--navigation-icon-ink", section.appearance.textColor);
+  item.querySelector(".navigation-end").textContent = "chevron_right";
+  item.firstElementChild.addEventListener("click", () => {
+    const card = cards.get(section.id);
+    menuDialog.close();
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "nearest" });
+  });
+  return item;
+}
+
+function showMenuView(view) {
+  cancelSongRequest();
+  setMenuStatus("");
+  const home = view === "home";
+  menuList.dataset.view = view;
+  const title = $("#menu-title");
+  title.textContent = menuTitles[view];
+  $("#menu-back").hidden = home;
+  $("#menu-home").hidden = !home;
+  menuList.hidden = home;
+  if (!home) {
+    menuList.replaceChildren(...(view === "songs" ? catalog.map(songMenuItem) : sections.map(sectionMenuItem)));
+  }
+  menuDialog.scrollTop = 0;
+  if (menuDialog.open) title.focus({ preventScroll: true });
+}
+
+function registerMenu() {
+  const toggle = $("#menu-toggle");
+  toggle.addEventListener("click", () => {
+    showMenuView("home");
+    menuDialog.showModal();
+    toggle.setAttribute("aria-expanded", "true");
+    $("#menu-title").focus({ preventScroll: true });
+  });
+  for (const item of document.querySelectorAll("[data-menu-view]")) {
+    item.addEventListener("click", () => showMenuView(item.dataset.menuView));
+  }
+  $("#menu-back").addEventListener("click", () => {
+    const previous = menuList.dataset.view;
+    showMenuView("home");
+    menuDialog.querySelector(`[data-menu-view="${previous}"]`)?.focus();
+  });
+  menuDialog.addEventListener("close", () => {
+    cancelSongRequest();
+    toggle.setAttribute("aria-expanded", "false");
+  });
+}
+
 function registerControls() {
+  registerMenu();
   for (const button of document.querySelectorAll("[data-mode]")) {
     button.addEventListener("click", () => setMode(button.dataset.mode));
   }
@@ -444,17 +612,17 @@ function registerControls() {
 
 async function initialize() {
   try {
-    const response = await fetch("song.json");
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    song = await response.json();
-    const preferences = loadPreferences();
-    hasSavedChanges = Array.isArray(preferences.layout);
-    sections = restoreSections(preferences);
-    renderSong();
-    renderCards();
-    setZoom(preferences.zoom, false);
+    catalog = await readJson("songs.json");
+    const first = catalog[0];
+    const activeId = savedSongId();
+    const selected = catalog.find((entry) => entry.id === activeId) ?? first;
+    const initial = await readSong(selected).catch((error) => {
+      if (selected === first) throw error;
+      return readSong(first);
+    });
+    showSong(initial);
     registerControls();
-    setFooter();
+    $("#menu-toggle").hidden = false;
     $("#header-controls").hidden = false;
     $("#song").hidden = false;
     $("#load-message").hidden = true;

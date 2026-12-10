@@ -91,7 +91,8 @@ p, h1, h2, h3, dl, dd { margin: 0; }
   padding-block: max(9px, env(safe-area-inset-top)) 9px;
 }
 
-.brand, .header-controls, .mode-toggle, .chart-actions { display: flex; align-items: center; }
+.brand-menu, .brand, .header-controls, .mode-toggle, .chart-actions { display: flex; align-items: center; }
+.brand-menu { gap: 13px; }
 .brand { gap: 11px; }
 .brand-mark {
   display: flex;
@@ -397,7 +398,7 @@ h1 {
 body.presentation .app-header { position: absolute; inset: 0 0 auto; background: transparent; border: 0; }
 body.presentation .header-controls { margin-left: auto; }
 body.presentation .song-header { padding-top: max(25px, env(safe-area-inset-top) + 16px); padding-right: 56px; }
-body.presentation .brand { display: none; }
+body.presentation .brand-menu { display: none; }
 body.presentation .mode-toggle { display: none; }
 
 dialog {
@@ -413,6 +414,72 @@ dialog {
   box-shadow: 0 24px 100px #0009;
 }
 dialog::backdrop { background: #07080cbd; backdrop-filter: blur(4px); }
+
+body:has(.navigation-dialog[open]) { overflow: hidden; }
+.navigation-dialog {
+  width: min(440px, calc(100% - 28px));
+  padding: 20px;
+  overscroll-behavior: contain;
+  background: linear-gradient(145deg, #221b3038, transparent 60%), #171820;
+}
+.navigation-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.navigation-heading h2 {
+  flex: 1;
+  font-size: 1.75rem;
+  line-height: 1.1;
+  letter-spacing: -.045em;
+}
+.navigation-heading .icon-button { width: 44px; height: 44px; }
+.navigation-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.navigation-item {
+  display: flex;
+  width: 100%;
+  min-height: 60px;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #101117;
+  text-align: left;
+}
+.navigation-item[aria-current="true"] {
+  border-color: #4b6136;
+  background: #20281b;
+}
+.navigation-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--navigation-icon-bg, #282344);
+  color: var(--navigation-icon-ink, #c4a1ff);
+}
+.navigation-item[aria-current="true"] .navigation-icon {
+  background: #343f24;
+  color: var(--accent);
+}
+.navigation-code { font: 400 .69rem/1 var(--mono); }
+.navigation-copy { display: grid; min-width: 0; gap: 2px; }
+.navigation-title { font-weight: 600; overflow-wrap: anywhere; }
+.navigation-detail { color: #b6b0c5; font-size: .79rem; overflow-wrap: anywhere; }
+.navigation-end { margin-left: auto; flex-shrink: 0; color: var(--muted); }
+.navigation-item[aria-current="true"] .navigation-end { color: var(--accent); }
+.navigation-status { margin-top: 12px; color: #c6bdd4; font-size: .85rem; }
+
 .editor { display: grid; gap: 17px; padding: 24px; }
 .editor-heading, .editor-controls, .editor-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .editor-heading h2 { font-size: 1.65rem; letter-spacing: -.045em; }
@@ -486,6 +553,7 @@ dialog::backdrop { background: #07080cbd; backdrop-filter: blur(4px); }
     color: var(--text);
   }
   .swatch:hover { outline: 1px solid #f4f0fa; }
+  .navigation-item:not([aria-current="true"]):hover { background: #232333; border-color: #4a4359; }
   .reset-button:hover { color: var(--text); }
   .done-button:hover { background: #e0ffa7; }
 }
@@ -550,20 +618,24 @@ dialog::backdrop { background: #07080cbd; backdrop-filter: blur(4px); }
   .measure { min-height: 56px; }
 }
 
+@media (max-width: 510px) {
+  .brand-menu { gap: 7px; }
+  .brand-name { display: none; }
+}
+
 @media (max-width: 430px) {
-  .brand { gap: 6px; }
-  .brand-name { font-size: 19px; }
   .brand-mark { width: 30px; height: 30px; border-radius: 8px; }
   .mode-toggle .icon { display: none; }
   .mode-toggle button { font-size: 12px; }
   .fullscreen-button { width: 44px; height: 44px; }
+  .menu-toggle { width: 44px; height: 44px; }
+  .navigation-dialog { padding: 16px; }
   .editor { padding: 17px; }
   .editor-controls { flex-wrap: wrap; }
   .measure { padding-inline: 5px; }
 }
 
 @media (max-width: 360px) {
-  .brand-name { font-size: 16px; }
   .mode-toggle button { padding-inline: 6px; }
   .chords { font-size: calc(1.27rem * var(--chart-zoom) * var(--card-zoom)); }
 }

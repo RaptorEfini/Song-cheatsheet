@@ -1,0 +1,51 @@
+{
+  "id": "ultimo-tren",
+  "title": "Último tren",
+  "artist": "Neon Quartet",
+  "style": "Swing",
+  "key": "B♭ mayor",
+  "tempo": 132,
+  "meter": "4/4",
+  "sections": [
+    {
+      "id": "intro",
+      "code": "IN",
+      "name": "Intro",
+      "width": 2,
+      "appearance": { "background": "#241d17", "textColor": "#ffd38d", "fontSize": 100 },
+      "measures": [["Cm7"], ["F13"]]
+    },
+    {
+      "id": "tema-a",
+      "code": "A",
+      "name": "Tema A",
+      "width": 4,
+      "appearance": { "background": "#171e17", "textColor": "#d0fb83", "fontSize": 100 },
+      "measures": [["B♭maj7"], ["G7(♯5)"], ["Cm7"], ["F7"]]
+    },
+    {
+      "id": "puente",
+      "code": "B",
+      "name": "Puente",
+      "width": 6,
+      "appearance": { "background": "#23162a", "textColor": "#f1a8f0", "fontSize": 100 },
+      "measures": [["Dm7", "G7"], ["Cm7", "F7"], ["Fm7", "B♭7"], ["E♭maj7", "E♭m6"]]
+    },
+    {
+      "id": "vuelta",
+      "code": "A′",
+      "name": "Vuelta al tema",
+      "width": 4,
+      "appearance": { "background": "#151c2d", "textColor": "#a5bbff", "fontSize": 100 },
+      "measures": [["Dm7"], ["G7(♭9)"], ["Cm9"], ["F13"]]
+    },
+    {
+      "id": "coda",
+      "code": "FIN",
+      "name": "Coda",
+      "width": 2,
+      "appearance": { "background": "#112122", "textColor": "#7df6e2", "fontSize": 100 },
+      "measures": [["B♭6/9"], ["B♭maj7"]]
+    }
+  ]
+}

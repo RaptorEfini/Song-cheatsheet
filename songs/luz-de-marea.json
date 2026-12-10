@@ -1,0 +1,43 @@
+{
+  "id": "luz-de-marea",
+  "title": "Luz de marea",
+  "artist": "Neon Quartet",
+  "style": "Jazz waltz",
+  "key": "F mayor",
+  "tempo": 96,
+  "meter": "3/4",
+  "sections": [
+    {
+      "id": "intro",
+      "code": "IN",
+      "name": "Intro",
+      "width": 2,
+      "appearance": { "background": "#151c2d", "textColor": "#a5bbff", "fontSize": 100 },
+      "measures": [["Gm9"], ["C13"]]
+    },
+    {
+      "id": "tema-a",
+      "code": "A",
+      "name": "Tema A",
+      "width": 4,
+      "appearance": { "background": "#112122", "textColor": "#7df6e2", "fontSize": 100 },
+      "measures": [["Fmaj9"], ["Dm7"], ["Gm9"], ["C7"]]
+    },
+    {
+      "id": "puente",
+      "code": "B",
+      "name": "Puente",
+      "width": 4,
+      "appearance": { "background": "#1b142c", "textColor": "#c4a1ff", "fontSize": 100 },
+      "measures": [["B♭maj7"], ["B♭m6"], ["Am7", "D7"], ["Gm7", "C7(♭9)"]]
+    },
+    {
+      "id": "coda",
+      "code": "FIN",
+      "name": "Coda",
+      "width": 2,
+      "appearance": { "background": "#241d17", "textColor": "#ffd38d", "fontSize": 100 },
+      "measures": [["F6/9"], ["Fmaj7"]]
+    }
+  ]
+}
