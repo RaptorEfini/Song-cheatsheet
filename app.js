@@ -6,6 +6,7 @@ const menuDialog = $("#menu-dialog");
 const menuList = $("#menu-list");
 const createForm = $("#create-form") ?? $("#band-form");
 const createName = createForm?.querySelector("input");
+const backupImport = $("#backup-import");
 const sectionTemplate = $("#card-template");
 const menuItemTemplate = $("#menu-item-template");
 const cards = new Map();
@@ -27,19 +28,26 @@ const palette = [
 const widthOptions = [2, 4, 6];
 const limits = { fontSize: [80, 150], zoom: [80, 150] };
 const colorPattern = /^#[0-9a-f]{6}$/i;
+const appStoragePrefix = "neonbook:";
 const activeSongKey = "neonbook:active-song";
 const bandStoragePrefix = "neonbook:band:";
 const songStoragePrefix = "neonbook:created-song:";
 const blockStoragePrefix = "neonbook:created-block:";
 const measureStoragePrefix = "neonbook:added-measure:";
 const chordStoragePrefix = "neonbook:measure-chords:";
+const pendingWrites = [[blockStoragePrefix, pendingBlocks], [measureStoragePrefix, pendingMeasures], [chordStoragePrefix, pendingChords]];
+const sessionRecords = [[bandStoragePrefix, sessionBands], [songStoragePrefix, sessionSongs], ...pendingWrites];
+const backupFormat = "NeonBook";
+const backupVersion = 1;
 const menuTitles = {
   home: "Menú",
   bands: "Bandas",
   newBand: "Nueva banda",
   songs: "Canciones",
   newSong: "Nueva canción",
-  sections: "Secciones"
+  sections: "Secciones",
+  data: "Data",
+  import: "Importar"
 };
 const emptyChartMessage = "Esta canción aún no tiene cifrado.";
 
@@ -47,6 +55,8 @@ let catalog = [];
 let song;
 let menuView = { name: "home", band: null };
 let songRequest = null;
+let backupRead = 0;
+let selectedBackup = null;
 let sections = [];
 let zoom = 100;
 let mode = "read";
@@ -85,20 +95,23 @@ function setFooter() {
     : "Cambios disponibles durante esta sesión";
 }
 
-function savePreferences() {
+function currentPreferences() {
   const layout = sections.map(({ id, width, appearance }) => ({ id, width, ...appearance }));
+  return { layout, zoom };
+}
+
+function savePreferences() {
   hasSavedChanges = true;
   try {
     const prefix = songStorageKeyPrefix(song.id);
-    const edits = [[blockStoragePrefix, pendingBlocks], [measureStoragePrefix, pendingMeasures], [chordStoragePrefix, pendingChords]];
-    for (const [storagePrefix, pending] of edits) {
+    for (const [storagePrefix, pending] of pendingWrites) {
       for (const [key, value] of pending) {
         if (!key.startsWith(prefix)) continue;
         localStorage.setItem(storagePrefix + key, value);
         pending.delete(key);
       }
     }
-    localStorage.setItem(`neonbook:${song.id}`, JSON.stringify({ layout, zoom }));
+    localStorage.setItem(appStoragePrefix + song.id, JSON.stringify(currentPreferences()));
     storageAvailable = true;
   } catch {
     storageAvailable = false;
@@ -110,6 +123,19 @@ function songStorageKeyPrefix(songId) {
   return `${encodeURIComponent(songId)}:`;
 }
 
+function isChartSection(section) {
+  const appearance = section?.appearance;
+  return typeof section?.id === "string"
+    && typeof section.name === "string"
+    && typeof section.code === "string"
+    && widthOptions.includes(section.width)
+    && colorPattern.test(appearance?.background)
+    && colorPattern.test(appearance?.textColor)
+    && Number.isFinite(appearance.fontSize)
+    && Array.isArray(section.measures)
+    && section.measures.every((measure) => Array.isArray(measure) && measure.every((chord) => typeof chord === "string"));
+}
+
 function createdBlocks(songId) {
   const prefix = songStorageKeyPrefix(songId);
   const blocks = [];
@@ -117,13 +143,7 @@ function createdBlocks(songId) {
     if (!key.startsWith(prefix)) continue;
     try {
       const block = JSON.parse(value);
-      if (typeof block?.id !== "string" || key !== prefix + block.id) continue;
-      const { name, code, width, appearance, measures } = block;
-      if (typeof name !== "string" || typeof code !== "string" || !widthOptions.includes(width)) continue;
-      if (!colorPattern.test(appearance?.background) || !colorPattern.test(appearance?.textColor)) continue;
-      if (!Number.isFinite(appearance.fontSize) || !Array.isArray(measures)) continue;
-      if (!measures.every((measure) => Array.isArray(measure) && measure.every((chord) => typeof chord === "string"))) continue;
-      blocks.push(block);
+      if (isChartSection(block) && key === prefix + block.id) blocks.push(block);
     } catch {
       // Leave other blocks available if one saved record is invalid.
     }
@@ -232,8 +252,8 @@ function showSong(data) {
   };
   const preferences = loadPreferences();
   const prefix = songStorageKeyPrefix(song.id);
-  storageAvailable = ![pendingBlocks, pendingMeasures, pendingChords].some(
-    (pending) => Array.from(pending.keys()).some((key) => key.startsWith(prefix))
+  storageAvailable = !pendingWrites.some(
+    ([, pending]) => Array.from(pending.keys()).some((key) => key.startsWith(prefix))
   );
   hasSavedChanges = Array.isArray(preferences.layout) || !storageAvailable;
   sections = restoreSections(preferences);
@@ -250,7 +270,7 @@ async function readJson(file, signal) {
 }
 
 async function readSong(entry, signal) {
-  const data = entry.file ? await readJson(entry.file, signal) : entry;
+  const data = Array.isArray(entry.sections) ? entry : await readJson(entry.file, signal);
   if (data.id !== entry.id || !Array.isArray(data.sections)) {
     throw new Error(`Cifrado inválido: ${entry.id}`);
   }
@@ -869,12 +889,18 @@ function nameKey(name) {
   return name.trim().toLocaleLowerCase("es").normalize("NFC");
 }
 
+function* localEntries(prefix) {
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith(prefix)) continue;
+    const value = localStorage.getItem(key);
+    if (value !== null) yield [key, value];
+  }
+}
+
 function storedEntries(prefix, sessionEntries) {
   const entries = new Map(sessionEntries);
   try {
-    for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(prefix)) continue;
-      const value = localStorage.getItem(key);
+    for (const [key, value] of localEntries(prefix)) {
       if (value) entries.set(key.slice(prefix.length), value);
     }
   } catch {
@@ -893,19 +919,35 @@ function saveEntry(prefix, sessionEntries, key, value) {
   }
 }
 
+function readLocalSong(id, value) {
+  if (!value) return null;
+  try {
+    const chart = JSON.parse(value);
+    return chart?.id === id && typeof chart.title === "string" && typeof chart.artist === "string"
+      && Array.isArray(chart.sections) && chart.sections.every(isChartSection) ? chart : null;
+  } catch {
+    return null;
+  }
+}
+
 function availableSongs() {
   const songs = [...catalog];
   for (const [id, value] of storedEntries(songStoragePrefix, sessionSongs)) {
-    try {
-      const chart = JSON.parse(value);
-      if (chart?.id === id && typeof chart.title === "string" && typeof chart.artist === "string" && Array.isArray(chart.sections)) {
-        songs.push(chart);
-      }
-    } catch {
-      // Keep other songs available if one saved entry is invalid.
-    }
+    const chart = readLocalSong(id, value);
+    if (chart) songs.push(chart);
   }
   return songs;
+}
+
+async function loadActiveChart(songs, activeId) {
+  const first = catalog[0];
+  const active = songs.find((entry) => entry.id === activeId) ?? first;
+  try {
+    return await readSong(active);
+  } catch (error) {
+    if (active === first) throw error;
+    return readSong(first);
+  }
 }
 
 function getBands() {
@@ -1026,13 +1068,203 @@ function sectionMenuItem(section) {
   return item;
 }
 
+function exportBackup() {
+  const entries = new Map();
+  let message = "Respaldo JSON generado.";
+  try {
+    for (const [key, value] of localEntries(appStoragePrefix)) entries.set(key, value);
+  } catch {
+    message = "Se exportaron los datos disponibles en esta sesión.";
+  }
+  for (const [prefix, records] of sessionRecords) {
+    for (const [key, value] of records) {
+      if (!entries.has(prefix + key)) entries.set(prefix + key, value);
+    }
+  }
+  if (hasSavedChanges && !storageAvailable) {
+    entries.set(appStoragePrefix + song.id, JSON.stringify(currentPreferences()));
+  }
+  entries.set(activeSongKey, song.id);
+
+  const now = new Date();
+  const backup = {
+    app: backupFormat,
+    version: backupVersion,
+    exportedAt: now.toISOString(),
+    entries: Object.fromEntries(entries)
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
+  const download = document.createElement("a");
+  download.href = url;
+  download.download = `NeonBook-respaldo-${now.toLocaleDateString("sv-SE")}.json`;
+  download.hidden = true;
+  menuDialog.append(download);
+  download.click();
+  download.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  setMenuStatus(message);
+}
+
+function isBackupEntry(key, value) {
+  if (!key.startsWith(appStoragePrefix) || key === appStoragePrefix || typeof value !== "string") return false;
+  if (key === activeSongKey || key.startsWith(bandStoragePrefix) || key.startsWith(measureStoragePrefix)) return Boolean(value.trim());
+  if (key.startsWith(songStoragePrefix)) return Boolean(readLocalSong(key.slice(songStoragePrefix.length), value));
+  if (key.startsWith(chordStoragePrefix)) return readSavedChords(value) !== null;
+  try {
+    const record = JSON.parse(value);
+    if (key.startsWith(blockStoragePrefix)) return isChartSection(record) && key.endsWith(`:${record.id}`);
+    return record !== null && typeof record === "object" && !Array.isArray(record);
+  } catch {
+    return false;
+  }
+}
+
+function readBackup(text) {
+  const invalid = "El archivo no es un respaldo válido de NeonBook.";
+  let backup;
+  try {
+    backup = JSON.parse(text);
+  } catch {
+    throw new Error(invalid);
+  }
+  if (backup?.app !== backupFormat) throw new Error(invalid);
+  if (backup.version !== backupVersion) throw new Error("Esta versión del respaldo no es compatible con NeonBook.");
+  if (!backup.entries || typeof backup.entries !== "object" || Array.isArray(backup.entries)) throw new Error(invalid);
+  const entries = new Map(Object.entries(backup.entries));
+  for (const [key, value] of entries) {
+    if (!isBackupEntry(key, value)) throw new Error(invalid);
+  }
+  return entries;
+}
+
+function writeBackupEntries(previous, next) {
+  // Free space from replaced entries before writing the new snapshot.
+  for (const [key, value] of previous) {
+    if (next.get(key) !== value) localStorage.removeItem(key);
+  }
+  for (const [key, value] of next) {
+    if (previous.get(key) !== value) localStorage.setItem(key, value);
+  }
+}
+
+function replaceBackupEntries(entries) {
+  let previous;
+  try {
+    previous = new Map(localEntries(appStoragePrefix));
+  } catch {
+    throw new Error("No se pudo acceder al almacenamiento del dispositivo.");
+  }
+  try {
+    writeBackupEntries(previous, entries);
+  } catch {
+    try {
+      writeBackupEntries(entries, previous);
+    } catch {
+      throw new Error("La restauración se interrumpió. Conserva el archivo de respaldo para reintentar.");
+    }
+    throw new Error("No se pudo restaurar el respaldo. Se conservaron los datos anteriores.");
+  }
+}
+
+function setBackupReady(ready) {
+  $("#restore-backup").disabled = !ready;
+  $("#backup-replace").hidden = !ready;
+}
+
+function resetBackupImport() {
+  backupRead++;
+  selectedBackup = null;
+  if (backupImport) {
+    backupImport.reset();
+    setBackupReady(false);
+  }
+}
+
+async function selectBackup(event) {
+  const read = ++backupRead;
+  const file = event.target.files[0];
+  selectedBackup = null;
+  setBackupReady(false);
+  setMenuStatus("");
+  if (!file) return;
+
+  setMenuStatus("Leyendo respaldo…");
+  try {
+    const entries = readBackup(await file.text());
+    if (read !== backupRead) return;
+    selectedBackup = entries;
+    setBackupReady(true);
+    setMenuStatus("");
+  } catch (error) {
+    if (read === backupRead) {
+      setMenuStatus(error instanceof DOMException ? "No se pudo leer el archivo." : error.message);
+    }
+  }
+}
+
+async function restoreBackup(event) {
+  event.preventDefault();
+  const entries = selectedBackup;
+  if (!entries || $("#restore-backup").disabled) return;
+  $("#restore-backup").disabled = true;
+  setMenuStatus("Restaurando respaldo…");
+
+  const active = entries.get(activeSongKey);
+  const local = readLocalSong(active, entries.get(songStoragePrefix + active));
+  let restored;
+  try {
+    restored = await loadActiveChart(local ? [...catalog, local] : catalog, active);
+  } catch {
+    if (selectedBackup === entries) {
+      setBackupReady(true);
+      setMenuStatus("No se pudo cargar el cifrado del respaldo. Se conservaron los datos anteriores.");
+    }
+    return;
+  }
+  if (selectedBackup !== entries) return;
+  try {
+    replaceBackupEntries(entries);
+  } catch (error) {
+    setBackupReady(true);
+    setMenuStatus(error.message);
+    return;
+  }
+
+  for (const [, records] of sessionRecords) records.clear();
+  showSong(restored);
+  showMenuView("data");
+  setMenuStatus("Respaldo restaurado.");
+}
+
+function dataMenuItems() {
+  const actions = [
+    { id: "export-backup-action", title: "Exportar", detail: "Descargar respaldo JSON", icon: "arrow_downward", run: exportBackup },
+    { id: "import-backup-action", title: "Importar", detail: "Restaurar desde un archivo JSON", icon: "arrow_upward", run: () => {
+      showMenuView("import");
+      $("#backup-file")?.click();
+    } }
+  ];
+  return actions.map(({ id, title, detail, icon, run }) => {
+    const item = makeMenuItem(title, detail);
+    const button = item.firstElementChild;
+    const mark = item.querySelector(".navigation-icon");
+    mark.classList.add("icon");
+    mark.textContent = icon;
+    button.id = id;
+    button.addEventListener("click", run);
+    return item;
+  });
+}
+
 function showMenuView(name, band = null) {
   cancelSongRequest();
+  resetBackupImport();
   setMenuStatus("");
   menuView = { name, band };
   const home = name === "home";
   const creatingSong = name === "newSong";
   const creating = name === "newBand" || creatingSong;
+  const importing = name === "import";
   const title = $("#menu-title");
   const context = $("#menu-context");
   title.textContent = menuTitles[name];
@@ -1041,12 +1273,14 @@ function showMenuView(name, band = null) {
   const back = $("#menu-back");
   back.hidden = home;
   let backLabel = "Volver al menú";
-  if (creatingSong) backLabel = "Volver a canciones";
+  if (importing) backLabel = "Volver a Data";
+  else if (creatingSong) backLabel = "Volver a canciones";
   else if (band || creating) backLabel = "Volver a bandas";
   back.setAttribute("aria-label", backLabel);
   $("#menu-home").hidden = !home;
-  menuList.hidden = home || creating;
+  menuList.hidden = home || creating || importing;
   if (createForm) createForm.hidden = !creating;
+  if (backupImport) backupImport.hidden = !importing;
   switch (name) {
     case "bands":
       menuList.replaceChildren(...bandMenuItems());
@@ -1058,6 +1292,9 @@ function showMenuView(name, band = null) {
     case "sections":
       menuList.replaceChildren(...sections.map(sectionMenuItem));
       if (sections.length === 0) setMenuStatus(emptyChartMessage);
+      break;
+    case "data":
+      menuList.replaceChildren(...dataMenuItems());
       break;
     default:
       menuList.replaceChildren();
@@ -1078,7 +1315,10 @@ function showMenuView(name, band = null) {
 
 function goBackInMenu() {
   const { name, band } = menuView;
-  if (name === "newSong") {
+  if (name === "import") {
+    showMenuView("data");
+    $("#import-backup-action")?.focus();
+  } else if (name === "newSong") {
     showMenuView("songs", getBands().get(nameKey(band.name)) ?? band);
     $("#song-create-action")?.focus();
   } else if (name === "songs" || name === "newBand") {
@@ -1105,8 +1345,11 @@ function registerMenu() {
   $("#menu-back").addEventListener("click", goBackInMenu);
   createForm?.addEventListener("submit", submitCreation);
   createName?.addEventListener("input", () => setCreationError());
+  $("#backup-file")?.addEventListener("change", selectBackup);
+  backupImport?.addEventListener("submit", restoreBackup);
   menuDialog.addEventListener("close", () => {
     cancelSongRequest();
+    resetBackupImport();
     toggle.setAttribute("aria-expanded", "false");
   });
 }
@@ -1258,13 +1501,7 @@ function registerControls() {
 async function initialize() {
   try {
     catalog = await readJson("songs.json");
-    const first = catalog[0];
-    const activeId = savedSongId();
-    const selected = availableSongs().find((entry) => entry.id === activeId) ?? first;
-    const initial = await readSong(selected).catch((error) => {
-      if (selected === first) throw error;
-      return readSong(first);
-    });
+    const initial = await loadActiveChart(availableSongs(), savedSongId());
     showSong(initial);
     registerControls();
     $("#menu-toggle").hidden = false;

@@ -544,6 +544,17 @@ body:has(.navigation-dialog[open], .measure-dialog[open]) { overflow: hidden; }
 .create-form input[aria-invalid="true"] { border-color: #f1a3bb; }
 .create-error { color: #f1a3bb; font-size: .84rem; }
 .create-form .done-button { justify-self: end; margin-top: 5px; }
+.backup-import input[type="file"] { padding: 3px 8px 3px 3px; }
+.backup-import input::file-selector-button {
+  min-height: 44px;
+  margin-right: 8px;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: 6px;
+  background: #282344;
+  color: var(--text);
+  font: inherit;
+}
 .block-fields { grid-template-columns: minmax(0, 1fr) 6.4rem; }
 .block-fields > div { min-width: 0; display: grid; gap: 6px; }
 .block-fields .create-error { grid-column: 1 / -1; }

@@ -1,7 +1,7 @@
 const scope = self.registration.scope;
 const resolve = (path) => new URL(path, scope).href;
 const cachePrefix = `neonbook:${scope}:`;
-const cacheName = `${cachePrefix}v7`;
+const cacheName = `${cachePrefix}v8`;
 const catalogUrl = resolve("songs.json");
 const shellFiles = new Set([
   "./",

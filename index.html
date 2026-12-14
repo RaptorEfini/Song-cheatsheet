@@ -104,6 +104,13 @@
           <span class="navigation-end icon" aria-hidden="true">chevron_right</span>
         </button>
       </li>
+      <li>
+        <button type="button" class="navigation-item" data-menu-view="data">
+          <span class="navigation-icon icon" aria-hidden="true">tune</span>
+          <span class="navigation-title">Data</span>
+          <span class="navigation-end icon" aria-hidden="true">chevron_right</span>
+        </button>
+      </li>
     </ul>
     <ul class="navigation-list" id="menu-list" aria-labelledby="menu-title" hidden></ul>
     <form class="create-form" id="create-form" novalidate hidden>
@@ -111,6 +118,12 @@
       <input id="create-name" name="title" type="text" autocomplete="off" autocapitalize="words" aria-describedby="create-error" required>
       <p class="create-error" id="create-error" role="alert" hidden></p>
       <button class="done-button" type="submit"><span id="create-submit-label"></span> <span class="icon" aria-hidden="true">add</span></button>
+    </form>
+    <form class="create-form backup-import" id="backup-import" hidden>
+      <label for="backup-file">Archivo de respaldo JSON</label>
+      <input id="backup-file" type="file" accept=".json,application/json" aria-describedby="backup-replace" required>
+      <p class="navigation-detail" id="backup-replace" hidden>Restaurar reemplazará los datos de NeonBook en este dispositivo.</p>
+      <button class="done-button" id="restore-backup" type="submit" disabled>Restaurar respaldo <span class="icon" aria-hidden="true">check</span></button>
     </form>
     <p id="menu-status" class="navigation-status" role="status" hidden></p>
   </dialog>
