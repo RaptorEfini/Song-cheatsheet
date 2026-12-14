@@ -78,6 +78,19 @@
     <p id="announcement" class="visually-hidden" role="status"></p>
   </main>
 
+  <nav id="setlist-player" class="setlist-player" aria-label="Navegación del setlist" hidden>
+    <progress id="setlist-progress" aria-label="Progreso del setlist" value="0" max="1"></progress>
+    <div class="shell setlist-player-inner">
+      <div class="setlist-player-controls">
+        <button type="button" class="setlist-page-button" id="setlist-prev" aria-label="Canción anterior"><span class="icon" aria-hidden="true">arrow_back</span><span>Anterior</span></button>
+        <div class="setlist-player-position"><span>Setlist</span><output id="setlist-position" aria-live="polite"></output></div>
+        <button type="button" class="setlist-page-button" id="setlist-next" aria-label="Canción siguiente"><span>Siguiente</span><span class="icon setlist-next-arrow" aria-hidden="true">arrow_back</span></button>
+      </div>
+      <button type="button" class="icon-button" id="setlist-exit" aria-label="Salir del setlist" title="Salir del setlist"><span class="icon" aria-hidden="true">close</span></button>
+    </div>
+    <p id="setlist-player-status" role="status" hidden></p>
+  </nav>
+
   <dialog class="navigation-dialog" id="menu-dialog" aria-labelledby="menu-title" aria-describedby="menu-context">
     <header class="navigation-heading">
       <button type="button" class="icon-button" id="menu-back" aria-label="Volver al menú" hidden><span class="icon" aria-hidden="true">arrow_back</span></button>
@@ -94,6 +107,13 @@
         <button type="button" class="navigation-item" data-menu-view="bands">
           <span class="navigation-icon icon" aria-hidden="true">library_music</span>
           <span class="navigation-title">Bandas</span>
+          <span class="navigation-end icon" aria-hidden="true">chevron_right</span>
+        </button>
+      </li>
+      <li>
+        <button type="button" class="navigation-item" data-menu-view="setlist">
+          <span class="navigation-icon icon" aria-hidden="true">menu_book</span>
+          <span class="navigation-title">Setlist</span>
           <span class="navigation-end icon" aria-hidden="true">chevron_right</span>
         </button>
       </li>
@@ -126,7 +146,25 @@
       <button class="done-button" id="restore-backup" type="submit" disabled>Restaurar respaldo <span class="icon" aria-hidden="true">check</span></button>
     </form>
     <p id="menu-status" class="navigation-status" role="status" hidden></p>
+    <div class="setlist-menu-actions" id="setlist-menu-actions" hidden>
+      <button class="done-button" id="start-setlist" type="button" hidden>Iniciar setlist <span class="icon setlist-next-arrow" aria-hidden="true">arrow_back</span></button>
+      <button class="done-button" id="setlist-picker-done" type="button" hidden>Listo <span class="icon" aria-hidden="true">check</span></button>
+    </div>
   </dialog>
+
+  <template id="setlist-row-template">
+    <li class="navigation-item setlist-order-row">
+      <span class="navigation-icon navigation-code" aria-hidden="true"></span>
+      <span class="navigation-copy">
+        <span class="navigation-title"></span>
+        <span class="navigation-detail"></span>
+      </span>
+      <div class="setlist-order-controls">
+        <button type="button" class="icon-button" data-setlist-move="-1"><span class="icon" aria-hidden="true">arrow_upward</span></button>
+        <button type="button" class="icon-button" data-setlist-move="1"><span class="icon" aria-hidden="true">arrow_downward</span></button>
+      </div>
+    </li>
+  </template>
 
   <dialog id="block-dialog" aria-labelledby="block-title">
     <form id="block-form" class="editor" novalidate>

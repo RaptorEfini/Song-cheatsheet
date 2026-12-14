@@ -30,6 +30,7 @@ const limits = { fontSize: [80, 150], zoom: [80, 150] };
 const colorPattern = /^#[0-9a-f]{6}$/i;
 const appStoragePrefix = "neonbook:";
 const activeSongKey = "neonbook:active-song";
+const setlistKey = "neonbook:setlist";
 const bandStoragePrefix = "neonbook:band:";
 const songStoragePrefix = "neonbook:created-song:";
 const blockStoragePrefix = "neonbook:created-block:";
@@ -45,6 +46,8 @@ const menuTitles = {
   newBand: "Nueva banda",
   songs: "Canciones",
   newSong: "Nueva canción",
+  setlist: "Setlist",
+  setlistSongs: "Elegir canciones",
   sections: "Secciones",
   data: "Data",
   import: "Importar"
@@ -55,6 +58,8 @@ let catalog = [];
 let song;
 let menuView = { name: "home", band: null };
 let songRequest = null;
+let setlist = { songIds: [], playing: false };
+let setlistRequest = null;
 let backupRead = 0;
 let selectedBackup = null;
 let sections = [];
@@ -261,6 +266,7 @@ function showSong(data) {
   renderCards();
   setZoom(preferences.zoom, false);
   setFooter();
+  renderSetlistPlayer();
 }
 
 async function readJson(file, signal) {
@@ -812,6 +818,17 @@ function cancelSongRequest() {
   menuList.removeAttribute("aria-busy");
 }
 
+function activateSong(data) {
+  showSong(data);
+  try {
+    localStorage.setItem(activeSongKey, song.id);
+  } catch {
+    // Song selection still works when the browser blocks storage.
+  }
+  window.scrollTo(0, 0);
+  $("#announcement").textContent = `Se seleccionó «${song.title}».`;
+}
+
 async function selectSong(entry) {
   if (songRequest) return;
   if (entry.id === song.id) {
@@ -826,15 +843,9 @@ async function selectSong(entry) {
   try {
     const data = await readSong(entry, request.signal);
     if (request.signal.aborted || !menuDialog.open) return;
-    showSong(data);
-    try {
-      localStorage.setItem(activeSongKey, song.id);
-    } catch {
-      // Song selection still works when the browser blocks storage.
-    }
+    stopSetlist();
+    activateSong(data);
     menuDialog.close();
-    window.scrollTo(0, 0);
-    $("#announcement").textContent = `Canción seleccionada: ${song.title}.`;
   } catch (error) {
     if (!request.signal.aborted) {
       setMenuStatus("No se pudo cargar la canción. Tócala de nuevo para reintentar.");
@@ -1068,6 +1079,208 @@ function sectionMenuItem(section) {
   return item;
 }
 
+function readSetlist(value) {
+  try {
+    const saved = JSON.parse(value);
+    if (Array.isArray(saved?.songIds) && saved.songIds.every((id) => typeof id === "string" && id)) {
+      return { songIds: [...new Set(saved.songIds)], playing: saved.playing === true };
+    }
+  } catch {
+    // A malformed setlist can be replaced without affecting the songs.
+  }
+  return null;
+}
+
+function loadSetlist() {
+  setlist = { songIds: [], playing: false };
+  try {
+    setlist = readSetlist(localStorage.getItem(setlistKey)) ?? setlist;
+  } catch {
+    // The setlist can still be used during the current session.
+  }
+}
+
+function saveSetlist() {
+  try {
+    localStorage.setItem(setlistKey, JSON.stringify(setlist));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setlistEntries() {
+  const catalogById = new Map(availableSongs().map((entry) => [entry.id, entry]));
+  return setlist.songIds.map((id) => catalogById.get(id)).filter(Boolean);
+}
+
+function renderSetlistPlayer() {
+  const player = $("#setlist-player");
+  if (!player) return;
+  const entries = setlist.playing ? setlistEntries() : [];
+  const position = entries.findIndex((entry) => entry.id === song?.id);
+  player.hidden = position < 0;
+  document.body.classList.toggle("setlist-playing", !player.hidden);
+  if (player.hidden) return;
+
+  const progress = $("#setlist-progress");
+  progress.max = entries.length;
+  progress.value = position + 1;
+  $("#setlist-position").value = `${position + 1} de ${entries.length}`;
+  $("#setlist-prev").disabled = Boolean(setlistRequest) || position === 0;
+  $("#setlist-next").disabled = Boolean(setlistRequest) || position === entries.length - 1;
+}
+
+function setSetlistStatus(message = "") {
+  const status = $("#setlist-player-status");
+  if (!status) return;
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function cancelSetlistRequest() {
+  if (!setlistRequest) return;
+  setlistRequest.abort();
+  setlistRequest = null;
+  renderSetlistPlayer();
+}
+
+function stopSetlist() {
+  cancelSetlistRequest();
+  if (setlist.playing) {
+    setlist.playing = false;
+    saveSetlist();
+  }
+  setSetlistStatus();
+  renderSetlistPlayer();
+}
+
+async function playSetlistPage(entry, starting = false) {
+  if (!entry || setlistRequest) return;
+  const request = new AbortController();
+  setlistRequest = request;
+  const startButton = $("#start-setlist");
+  if (starting) {
+    startButton.disabled = true;
+    setMenuStatus("Cargando canción…");
+  }
+  setSetlistStatus();
+  renderSetlistPlayer();
+
+  try {
+    const data = entry.id === song.id ? null : await readSong(entry, request.signal);
+    if (request.signal.aborted) return;
+    if (starting) {
+      setlist.playing = true;
+      saveSetlist();
+      setMode("read");
+    }
+    if (data) activateSong(data);
+    else window.scrollTo(0, 0);
+    if (starting) menuDialog.close();
+  } catch (error) {
+    if (!request.signal.aborted) {
+      const message = "No se pudo cargar la canción. Vuelve a intentarlo.";
+      if (starting) setMenuStatus(message);
+      else setSetlistStatus(message);
+      console.error(error);
+    }
+  } finally {
+    if (setlistRequest === request) {
+      setlistRequest = null;
+      if (starting) startButton.disabled = false;
+      renderSetlistPlayer();
+    }
+  }
+}
+
+function changeSetlistPage(offset) {
+  if (!setlist.playing) return;
+  const entries = setlistEntries();
+  const position = entries.findIndex((entry) => entry.id === song.id);
+  if (position >= 0) playSetlistPage(entries[position + offset]);
+}
+
+function setSetlistMenuCount(count) {
+  const context = $("#menu-context");
+  context.textContent = plural(count, "canción", "canciones");
+  context.hidden = false;
+}
+
+function renderSetlistOrder() {
+  const entries = setlistEntries();
+  const choose = creationMenuItem("choose-setlist-songs", "Elegir canciones", () => showMenuView("setlistSongs"));
+  menuList.replaceChildren(choose, ...entries.map((entry, index) => setlistOrderRow(entry, index, entries.length)));
+  setSetlistMenuCount(entries.length);
+  $("#setlist-menu-actions").hidden = entries.length === 0;
+  $("#start-setlist").hidden = entries.length === 0;
+  $("#start-setlist").disabled = Boolean(setlistRequest);
+}
+
+function moveSetlistSong(id, offset) {
+  const songIds = setlistEntries().map((entry) => entry.id);
+  const from = songIds.indexOf(id);
+  const to = from + offset;
+  if (from < 0 || to < 0 || to >= songIds.length) return;
+  [songIds[from], songIds[to]] = [songIds[to], songIds[from]];
+  setlist.songIds = songIds;
+  const saved = saveSetlist();
+  renderSetlistOrder();
+  renderSetlistPlayer();
+  setMenuStatus(saved ? "" : "El setlist se conserva durante esta sesión.");
+
+  const row = Array.from(menuList.children).find((item) => item.dataset.setlistSong === id);
+  const control = row?.querySelector(`[data-setlist-move="${offset}"]:not(:disabled)`)
+    ?? row?.querySelector("button:not(:disabled)");
+  control?.focus();
+}
+
+function setlistOrderRow(entry, index, total) {
+  const row = $("#setlist-row-template").content.firstElementChild.cloneNode(true);
+  row.dataset.setlistSong = entry.id;
+  row.querySelector(".navigation-code").textContent = String(index + 1);
+  row.querySelector(".navigation-title").textContent = entry.title;
+  row.querySelector(".navigation-detail").textContent = entry.artist;
+  if (setlist.playing && entry.id === song?.id) row.setAttribute("aria-current", "true");
+  for (const button of row.querySelectorAll("[data-setlist-move]")) {
+    const offset = Number(button.dataset.setlistMove);
+    button.setAttribute("aria-label", `${offset < 0 ? "Subir" : "Bajar"} ${entry.title}`);
+    button.disabled = index + offset < 0 || index + offset >= total;
+    button.addEventListener("click", () => moveSetlistSong(entry.id, offset));
+  }
+  return row;
+}
+
+function setlistChoice(entry) {
+  const item = makeMenuItem(entry.title, entry.artist);
+  const button = item.firstElementChild;
+  const selected = item.querySelector(".navigation-end");
+  const icon = item.querySelector(".navigation-icon");
+  icon.classList.add("icon");
+  icon.textContent = "music_note";
+  button.classList.add("setlist-choice");
+
+  function updateChoice() {
+    const checked = setlist.songIds.includes(entry.id);
+    button.setAttribute("aria-pressed", String(checked));
+    selected.textContent = checked ? "check" : "";
+  }
+  updateChoice();
+  button.addEventListener("click", () => {
+    const songIds = setlistEntries().map((song) => song.id);
+    setlist.songIds = songIds.includes(entry.id)
+      ? songIds.filter((id) => id !== entry.id)
+      : [...songIds, entry.id];
+    if (!setlist.songIds.includes(song.id)) setlist.playing = false;
+    const saved = saveSetlist();
+    updateChoice();
+    setSetlistMenuCount(setlist.songIds.length);
+    renderSetlistPlayer();
+    setMenuStatus(saved ? "" : "El setlist se conserva durante esta sesión.");
+  });
+  return item;
+}
+
 function exportBackup() {
   const entries = new Map();
   let message = "Respaldo JSON generado.";
@@ -1084,6 +1297,7 @@ function exportBackup() {
   if (hasSavedChanges && !storageAvailable) {
     entries.set(appStoragePrefix + song.id, JSON.stringify(currentPreferences()));
   }
+  if (setlist.songIds.length || entries.has(setlistKey)) entries.set(setlistKey, JSON.stringify(setlist));
   entries.set(activeSongKey, song.id);
 
   const now = new Date();
@@ -1108,6 +1322,7 @@ function exportBackup() {
 function isBackupEntry(key, value) {
   if (!key.startsWith(appStoragePrefix) || key === appStoragePrefix || typeof value !== "string") return false;
   if (key === activeSongKey || key.startsWith(bandStoragePrefix) || key.startsWith(measureStoragePrefix)) return Boolean(value.trim());
+  if (key === setlistKey) return readSetlist(value) !== null;
   if (key.startsWith(songStoragePrefix)) return Boolean(readLocalSong(key.slice(songStoragePrefix.length), value));
   if (key.startsWith(chordStoragePrefix)) return readSavedChords(value) !== null;
   try {
@@ -1231,6 +1446,8 @@ async function restoreBackup(event) {
   }
 
   for (const [, records] of sessionRecords) records.clear();
+  loadSetlist();
+  setSetlistStatus();
   showSong(restored);
   showMenuView("data");
   setMenuStatus("Respaldo restaurado.");
@@ -1258,6 +1475,7 @@ function dataMenuItems() {
 
 function showMenuView(name, band = null) {
   cancelSongRequest();
+  cancelSetlistRequest();
   resetBackupImport();
   setMenuStatus("");
   menuView = { name, band };
@@ -1265,6 +1483,7 @@ function showMenuView(name, band = null) {
   const creatingSong = name === "newSong";
   const creating = name === "newBand" || creatingSong;
   const importing = name === "import";
+  const choosingSetlist = name === "setlistSongs";
   const title = $("#menu-title");
   const context = $("#menu-context");
   title.textContent = menuTitles[name];
@@ -1274,6 +1493,7 @@ function showMenuView(name, band = null) {
   back.hidden = home;
   let backLabel = "Volver al menú";
   if (importing) backLabel = "Volver a Data";
+  else if (choosingSetlist) backLabel = "Volver a Setlist";
   else if (creatingSong) backLabel = "Volver a canciones";
   else if (band || creating) backLabel = "Volver a bandas";
   back.setAttribute("aria-label", backLabel);
@@ -1281,6 +1501,12 @@ function showMenuView(name, band = null) {
   menuList.hidden = home || creating || importing;
   if (createForm) createForm.hidden = !creating;
   if (backupImport) backupImport.hidden = !importing;
+  const setlistActions = $("#setlist-menu-actions");
+  if (setlistActions) {
+    setlistActions.hidden = name !== "setlist" && !choosingSetlist;
+    $("#start-setlist").hidden = true;
+    $("#setlist-picker-done").hidden = !choosingSetlist;
+  }
   switch (name) {
     case "bands":
       menuList.replaceChildren(...bandMenuItems());
@@ -1292,6 +1518,13 @@ function showMenuView(name, band = null) {
     case "sections":
       menuList.replaceChildren(...sections.map(sectionMenuItem));
       if (sections.length === 0) setMenuStatus(emptyChartMessage);
+      break;
+    case "setlist":
+      renderSetlistOrder();
+      break;
+    case "setlistSongs":
+      menuList.replaceChildren(...availableSongs().map(setlistChoice));
+      setSetlistMenuCount(setlistEntries().length);
       break;
     case "data":
       menuList.replaceChildren(...dataMenuItems());
@@ -1318,6 +1551,9 @@ function goBackInMenu() {
   if (name === "import") {
     showMenuView("data");
     $("#import-backup-action")?.focus();
+  } else if (name === "setlistSongs") {
+    showMenuView("setlist");
+    $("#choose-setlist-songs")?.focus();
   } else if (name === "newSong") {
     showMenuView("songs", getBands().get(nameKey(band.name)) ?? band);
     $("#song-create-action")?.focus();
@@ -1347,8 +1583,11 @@ function registerMenu() {
   createName?.addEventListener("input", () => setCreationError());
   $("#backup-file")?.addEventListener("change", selectBackup);
   backupImport?.addEventListener("submit", restoreBackup);
+  $("#start-setlist")?.addEventListener("click", () => playSetlistPage(setlistEntries()[0], true));
+  $("#setlist-picker-done")?.addEventListener("click", goBackInMenu);
   menuDialog.addEventListener("close", () => {
     cancelSongRequest();
+    cancelSetlistRequest();
     resetBackupImport();
     toggle.setAttribute("aria-expanded", "false");
   });
@@ -1449,6 +1688,9 @@ function registerControls() {
   }
   $("#zoom-out").addEventListener("click", () => setZoom(zoom - 10));
   $("#zoom-in").addEventListener("click", () => setZoom(zoom + 10));
+  $("#setlist-prev")?.addEventListener("click", () => changeSetlistPage(-1));
+  $("#setlist-next")?.addEventListener("click", () => changeSetlistPage(1));
+  $("#setlist-exit")?.addEventListener("click", stopSetlist);
   $("#fullscreen").addEventListener("click", togglePresentation);
   document.addEventListener("fullscreenchange", () => {
     if (!document.fullscreenElement && presentation) setPresentation(false);
@@ -1501,6 +1743,7 @@ function registerControls() {
 async function initialize() {
   try {
     catalog = await readJson("songs.json");
+    loadSetlist();
     const initial = await loadActiveChart(availableSongs(), savedSongId());
     showSong(initial);
     registerControls();
