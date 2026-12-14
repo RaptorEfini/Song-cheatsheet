@@ -11,6 +11,7 @@ const cards = new Map();
 const sessionBands = new Map();
 const sessionSongs = new Map();
 const pendingBlocks = new Map();
+const pendingMeasures = new Map();
 
 const palette = [
   { name: "Violeta", background: "#1b142c", textColor: "#c4a1ff" },
@@ -28,6 +29,7 @@ const activeSongKey = "neonbook:active-song";
 const bandStoragePrefix = "neonbook:band:";
 const songStoragePrefix = "neonbook:created-song:";
 const blockStoragePrefix = "neonbook:created-block:";
+const measureStoragePrefix = "neonbook:added-measure:";
 const menuTitles = {
   home: "Menú",
   bands: "Bandas",
@@ -60,6 +62,11 @@ function within(value, [min, max], fallback) {
   return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
 }
 
+function localId(prefix) {
+  const nonce = crypto.getRandomValues(new Uint32Array(2)).join("-");
+  return `${prefix}-${Date.now().toString(36)}-${nonce}`;
+}
+
 function loadPreferences() {
   try {
     return JSON.parse(localStorage.getItem(`neonbook:${song.id}`)) ?? {};
@@ -79,11 +86,13 @@ function savePreferences() {
   const layout = sections.map(({ id, width, appearance }) => ({ id, width, ...appearance }));
   hasSavedChanges = true;
   try {
-    const prefix = blockKeyPrefix(song.id);
-    for (const [key, value] of pendingBlocks) {
-      if (!key.startsWith(prefix)) continue;
-      localStorage.setItem(blockStoragePrefix + key, value);
-      pendingBlocks.delete(key);
+    const prefix = songStorageKeyPrefix(song.id);
+    for (const [storagePrefix, pending] of [[blockStoragePrefix, pendingBlocks], [measureStoragePrefix, pendingMeasures]]) {
+      for (const [key, value] of pending) {
+        if (!key.startsWith(prefix)) continue;
+        localStorage.setItem(storagePrefix + key, value);
+        pending.delete(key);
+      }
     }
     localStorage.setItem(`neonbook:${song.id}`, JSON.stringify({ layout, zoom }));
     storageAvailable = true;
@@ -93,12 +102,12 @@ function savePreferences() {
   setFooter();
 }
 
-function blockKeyPrefix(songId) {
+function songStorageKeyPrefix(songId) {
   return `${encodeURIComponent(songId)}:`;
 }
 
 function createdBlocks(songId) {
-  const prefix = blockKeyPrefix(songId);
+  const prefix = songStorageKeyPrefix(songId);
   const blocks = [];
   for (const [key, value] of storedEntries(blockStoragePrefix, pendingBlocks)) {
     if (!key.startsWith(prefix)) continue;
@@ -116,6 +125,15 @@ function createdBlocks(songId) {
     }
   }
   return blocks.sort((first, second) => first.id.localeCompare(second.id));
+}
+
+function addedMeasures(songId) {
+  const prefix = songStorageKeyPrefix(songId);
+  const counts = new Map();
+  for (const [key, sectionId] of storedEntries(measureStoragePrefix, pendingMeasures)) {
+    if (key.startsWith(prefix)) counts.set(sectionId, (counts.get(sectionId) ?? 0) + 1);
+  }
+  return counts;
 }
 
 function restoreSections(preferences) {
@@ -147,7 +165,7 @@ function renderChartControls() {
   if (addBlock) addBlock.hidden = !canCreate;
   actions.hidden = empty && !canCreate;
   actions.querySelector(".zoom").hidden = empty;
-  $("#edit-hint").hidden = mode !== "edit" || sections.length < 2;
+  $("#edit-hint").hidden = mode !== "edit" || empty;
   const emptyMessage = $("#chart-empty");
   if (emptyMessage) {
     emptyMessage.hidden = !empty;
@@ -174,10 +192,21 @@ function renderSong() {
 }
 
 function showSong(data) {
-  song = { ...data, sections: [...data.sections, ...createdBlocks(data.id)] };
+  const extra = addedMeasures(data.id);
+  song = {
+    ...data,
+    sections: [...data.sections, ...createdBlocks(data.id)].map((section) => {
+      const count = extra.get(section.id);
+      return count
+        ? { ...section, measures: [...section.measures, ...Array.from({ length: count }, () => [])] }
+        : section;
+    })
+  };
   const preferences = loadPreferences();
-  const prefix = blockKeyPrefix(song.id);
-  storageAvailable = !Array.from(pendingBlocks.keys()).some((key) => key.startsWith(prefix));
+  const prefix = songStorageKeyPrefix(song.id);
+  storageAvailable = ![pendingBlocks, pendingMeasures].some(
+    (pending) => Array.from(pending.keys()).some((key) => key.startsWith(prefix))
+  );
   hasSavedChanges = Array.isArray(preferences.layout) || !storageAvailable;
   sections = restoreSections(preferences);
   renderSong();
@@ -359,6 +388,8 @@ function renderEditor() {
   $("#font-value").value = `${fontSize}%`;
   $("#font-down").disabled = fontSize <= limits.fontSize[0];
   $("#font-up").disabled = fontSize >= limits.fontSize[1];
+  const measureCount = $("#section-measure-count");
+  if (measureCount) measureCount.value = String(section.measures.length);
   $("#section-position").value = `${position + 1} / ${sections.length}`;
   $("#move-up").disabled = position === 0;
   $("#move-down").disabled = position === sections.length - 1;
@@ -384,8 +415,9 @@ function updateAppearance(changes, width) {
 }
 
 function openEditor(id) {
-  editingId = id;
   const card = cards.get(id);
+  if (mode !== "edit" || dialog.open || !card) return;
+  editingId = id;
   const sample = $("#editor-sample");
   sample.replaceChildren(
     card.querySelector(".section-code").cloneNode(true),
@@ -393,6 +425,59 @@ function openEditor(id) {
   );
   renderEditor();
   dialog.showModal();
+}
+
+function addMeasure() {
+  const section = getSection(editingId);
+  if (mode !== "edit" || !dialog.open || !section) return;
+  pendingMeasures.set(songStorageKeyPrefix(song.id) + localId("measure"), section.id);
+  section.measures = [...section.measures, []];
+  savePreferences();
+  renderSong();
+  renderCards();
+  renderEditor();
+}
+
+function registerBlockPress() {
+  let press = null;
+  function cancelPress() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    press = null;
+  }
+
+  board.addEventListener("pointerdown", (event) => {
+    cancelPress();
+    const card = event.target.closest(".section-card");
+    if (mode !== "edit" || !event.isPrimary || event.button !== 0 || drag || !card || event.target.closest("button")) return;
+    const { pointerId, clientX, clientY } = event;
+    const timer = setTimeout(() => {
+      press = null;
+      if (card.isConnected && !drag && !document.querySelector("dialog[open]")) {
+        openEditor(card.dataset.section);
+      }
+    }, 500);
+    press = { pointerId, x: clientX, y: clientY, timer };
+  });
+  window.addEventListener("pointerdown", (event) => {
+    if (press && event.pointerId !== press.pointerId) cancelPress();
+  }, true);
+  window.addEventListener("pointermove", (event) => {
+    if (press?.pointerId !== event.pointerId) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress();
+  });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    window.addEventListener(type, (event) => {
+      if (press?.pointerId === event.pointerId) cancelPress();
+    });
+  }
+  window.addEventListener("scroll", cancelPress, { capture: true, passive: true });
+  window.addEventListener("blur", cancelPress);
+  board.addEventListener("contextmenu", (event) => {
+    if (mode === "edit" && event.target.closest(".section-card") && (press || event.pointerType === "touch")) {
+      event.preventDefault();
+    }
+  });
 }
 
 function changeFontSize(delta) {
@@ -427,7 +512,7 @@ function scrollDuringDrag() {
 }
 
 function startDrag(event) {
-  if (!event.isPrimary || event.button !== 0 || drag) return;
+  if (mode !== "edit" || !event.isPrimary || event.button !== 0 || drag) return;
   const handle = event.target.closest(".drag-handle");
   if (!handle) return;
   const card = handle.closest(".section-card");
@@ -835,8 +920,7 @@ function registerMenu() {
 }
 
 function createBlock(name, count) {
-  const nonce = crypto.getRandomValues(new Uint32Array(2)).join("-");
-  const id = `local-block-${Date.now().toString(36)}-${nonce}`;
+  const id = localId("local-block");
   const words = name.split(/\s+/u);
   const code = words.length === 1
     ? Array.from(name).slice(0, 2).join("")
@@ -854,7 +938,7 @@ function createBlock(name, count) {
     measures: Array.from({ length: count }, () => [])
   };
 
-  pendingBlocks.set(blockKeyPrefix(song.id) + id, JSON.stringify(block));
+  pendingBlocks.set(songStorageKeyPrefix(song.id) + id, JSON.stringify(block));
   song.sections.push(block);
   sections.push({ ...block, appearance: { ...block.appearance } });
   savePreferences();
@@ -923,6 +1007,7 @@ function registerBlockCreator() {
 function registerControls() {
   registerMenu();
   registerBlockCreator();
+  registerBlockPress();
   for (const button of document.querySelectorAll("[data-mode]")) {
     button.addEventListener("click", () => setMode(button.dataset.mode));
   }
@@ -940,6 +1025,7 @@ function registerControls() {
   setupPalette($("#text-options"), "textColor", "Color de letra");
   $("#font-down").addEventListener("click", () => changeFontSize(-10));
   $("#font-up").addEventListener("click", () => changeFontSize(10));
+  $("#add-measure")?.addEventListener("click", addMeasure);
   $("#move-up").addEventListener("click", () => moveFromEditor(-1));
   $("#move-down").addEventListener("click", () => moveFromEditor(1));
   $("#reset-section").addEventListener("click", () => {

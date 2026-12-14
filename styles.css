@@ -317,6 +317,11 @@ h1 {
   letter-spacing: .045em;
 }
 .card-controls { display: none; margin-left: auto; gap: 4px; }
+.editing .section-card {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
 .editing .card-controls { display: flex; }
 .editing .bar-count { display: none; }
 .card-button {
@@ -578,7 +583,7 @@ body:has(.navigation-dialog[open]) { overflow: hidden; }
 .stepper button[aria-pressed="true"] { background: #252f1b; color: var(--accent); }
 .stepper button:focus-visible { outline-offset: -4px; }
 .order-controls { border-top: 1px solid var(--line); padding-top: 12px; }
-.order-controls .editor-label { margin-bottom: 0; }
+.order-controls .editor-label, .measure-controls .editor-label { margin-bottom: 0; }
 .editor-actions { border-top: 1px solid var(--line); padding-top: 14px; }
 .reset-button, .done-button { min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; font-size: .85rem; font-weight: 600; }
 .reset-button { padding-left: 0; background: none; color: #c7c1d5; }

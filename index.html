@@ -58,7 +58,7 @@
             <p id="chart-summary"></p>
           </div>
           <div class="chart-actions">
-            <p id="edit-hint" hidden>Arrastra para reordenar</p>
+            <p id="edit-hint" hidden>Mantén pulsado para editar</p>
             <div class="zoom" role="group" aria-label="Tamaño general del cifrado">
               <button type="button" id="zoom-out" title="Reducir el cifrado" aria-label="Reducir el cifrado">A−</button>
               <output id="zoom-level" aria-live="polite">100%</output>
@@ -142,10 +142,17 @@
   <dialog id="section-dialog" aria-labelledby="dialog-title">
     <form method="dialog" class="editor">
       <div class="editor-heading">
-        <div><p class="eyebrow">APARIENCIA DE LA SECCIÓN</p><h2 id="dialog-title"></h2></div>
+        <div><p class="eyebrow">EDITAR BLOQUE</p><h2 id="dialog-title"></h2></div>
         <button class="icon-button" type="submit" value="close" aria-label="Cerrar"><span class="icon" aria-hidden="true">close</span></button>
       </div>
       <div class="editor-sample" id="editor-sample" aria-hidden="true"></div>
+      <div class="editor-controls measure-controls">
+        <p id="measure-label" class="editor-label">Compases</p>
+        <div class="stepper" role="group" aria-labelledby="measure-label">
+          <output id="section-measure-count" aria-live="polite"></output>
+          <button type="button" id="add-measure" aria-label="Añadir compás" title="Añadir compás"><span class="icon" aria-hidden="true">add</span></button>
+        </div>
+      </div>
       <fieldset>
         <legend>Fondo</legend>
         <div class="swatch-group" id="background-options"></div>
