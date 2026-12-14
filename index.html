@@ -58,7 +58,7 @@
             <p id="chart-summary"></p>
           </div>
           <div class="chart-actions">
-            <p id="edit-hint" hidden>Mantén pulsado para editar</p>
+            <p id="edit-hint" hidden>Toca un compás para cifrar</p>
             <div class="zoom" role="group" aria-label="Tamaño general del cifrado">
               <button type="button" id="zoom-out" title="Reducir el cifrado" aria-label="Reducir el cifrado">A−</button>
               <output id="zoom-level" aria-live="polite">100%</output>
@@ -190,6 +190,62 @@
       <div class="editor-actions">
         <button type="button" class="reset-button" id="reset-section">Restablecer estilo</button>
         <button type="submit" class="done-button" value="done">Listo <span class="icon" aria-hidden="true">check</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="measure-dialog" id="measure-dialog" aria-labelledby="measure-title" aria-describedby="measure-section">
+    <form class="editor measure-editor" id="measure-form" method="dialog">
+      <header class="measure-editor-header">
+        <div class="editor-heading">
+          <div><p class="eyebrow" id="measure-section"></p><h2 id="measure-title"></h2></div>
+          <button type="button" class="icon-button" id="cancel-measure" aria-label="Cerrar cifrado"><span class="icon" aria-hidden="true">close</span></button>
+        </div>
+        <div class="measure-preview" id="measure-preview">
+          <div class="measure-preview-list" id="measure-preview-list" role="group" aria-label="Vista previa del compás"></div>
+          <button type="button" class="preview-add" id="add-chord" aria-label="Añadir acorde"><span class="icon" aria-hidden="true">add</span><span>Añadir acorde</span></button>
+        </div>
+      </header>
+      <fieldset>
+        <legend>Nota</legend>
+        <div class="chord-notes">
+          <button type="button" data-chord-field="note" data-value="C"><strong>C</strong><small>Do</small></button>
+          <button type="button" data-chord-field="note" data-value="D"><strong>D</strong><small>Re</small></button>
+          <button type="button" data-chord-field="note" data-value="E"><strong>E</strong><small>Mi</small></button>
+          <button type="button" data-chord-field="note" data-value="F"><strong>F</strong><small>Fa</small></button>
+          <button type="button" data-chord-field="note" data-value="G"><strong>G</strong><small>Sol</small></button>
+          <button type="button" data-chord-field="note" data-value="A"><strong>A</strong><small>La</small></button>
+          <button type="button" data-chord-field="note" data-value="B"><strong>B</strong><small>Si</small></button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Alteración</legend>
+        <div class="chord-accidentals">
+          <button type="button" data-chord-field="accidental" data-value="♭"><span aria-hidden="true">♭</span> Bemol</button>
+          <button type="button" data-chord-field="accidental" data-value=""><span aria-hidden="true">♮</span> Natural</button>
+          <button type="button" data-chord-field="accidental" data-value="♯"><span aria-hidden="true">♯</span> Sostenido</button>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Tipo de acorde</legend>
+        <div class="chord-types">
+          <button type="button" data-chord-field="suffix" data-value="">Mayor</button>
+          <button type="button" data-chord-field="suffix" data-value="m">Menor</button>
+          <button type="button" data-chord-field="suffix" data-value="7">7</button>
+          <button type="button" data-chord-field="suffix" data-value="maj7">maj7</button>
+          <button type="button" data-chord-field="suffix" data-value="m7">m7</button>
+          <button type="button" data-chord-field="suffix" data-value="dim">dim</button>
+          <button type="button" data-chord-field="suffix" data-value="sus4">sus4</button>
+          <button type="button" data-chord-field="suffix" data-value="7(♭9)">7(♭9)</button>
+        </div>
+      </fieldset>
+      <div class="create-form">
+        <label for="chord-suffix">Sufijo</label>
+        <input id="chord-suffix" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Ej. maj9 o /G">
+      </div>
+      <div class="editor-actions">
+        <button type="button" class="reset-button" id="remove-chord">Quitar acorde</button>
+        <button type="submit" class="done-button">Guardar <span class="icon" aria-hidden="true">check</span></button>
       </div>
     </form>
   </dialog>

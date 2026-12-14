@@ -1,6 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const board = $("#sections");
 const dialog = $("#section-dialog");
+const measureDialog = $("#measure-dialog");
 const menuDialog = $("#menu-dialog");
 const menuList = $("#menu-list");
 const createForm = $("#create-form") ?? $("#band-form");
@@ -12,6 +13,7 @@ const sessionBands = new Map();
 const sessionSongs = new Map();
 const pendingBlocks = new Map();
 const pendingMeasures = new Map();
+const pendingChords = new Map();
 
 const palette = [
   { name: "Violeta", background: "#1b142c", textColor: "#c4a1ff" },
@@ -30,6 +32,7 @@ const bandStoragePrefix = "neonbook:band:";
 const songStoragePrefix = "neonbook:created-song:";
 const blockStoragePrefix = "neonbook:created-block:";
 const measureStoragePrefix = "neonbook:added-measure:";
+const chordStoragePrefix = "neonbook:measure-chords:";
 const menuTitles = {
   home: "Menú",
   bands: "Bandas",
@@ -87,7 +90,8 @@ function savePreferences() {
   hasSavedChanges = true;
   try {
     const prefix = songStorageKeyPrefix(song.id);
-    for (const [storagePrefix, pending] of [[blockStoragePrefix, pendingBlocks], [measureStoragePrefix, pendingMeasures]]) {
+    const edits = [[blockStoragePrefix, pendingBlocks], [measureStoragePrefix, pendingMeasures], [chordStoragePrefix, pendingChords]];
+    for (const [storagePrefix, pending] of edits) {
       for (const [key, value] of pending) {
         if (!key.startsWith(prefix)) continue;
         localStorage.setItem(storagePrefix + key, value);
@@ -129,11 +133,32 @@ function createdBlocks(songId) {
 
 function addedMeasures(songId) {
   const prefix = songStorageKeyPrefix(songId);
-  const counts = new Map();
+  const idsBySection = new Map();
   for (const [key, sectionId] of storedEntries(measureStoragePrefix, pendingMeasures)) {
-    if (key.startsWith(prefix)) counts.set(sectionId, (counts.get(sectionId) ?? 0) + 1);
+    if (!key.startsWith(prefix)) continue;
+    if (!idsBySection.has(sectionId)) idsBySection.set(sectionId, []);
+    idsBySection.get(sectionId).push(key.slice(prefix.length));
   }
-  return counts;
+  for (const ids of idsBySection.values()) ids.sort();
+  return idsBySection;
+}
+
+function originalMeasureIds(section) {
+  return section.measures.map((_, index) => String(index));
+}
+
+function chordStorageKey(songId, sectionId, measureId) {
+  return songStorageKeyPrefix(songId) + JSON.stringify([sectionId, measureId]);
+}
+
+function readSavedChords(value) {
+  if (!value) return null;
+  try {
+    const chords = JSON.parse(value);
+    return Array.isArray(chords) && chords.every((chord) => typeof chord === "string") ? chords : null;
+  } catch {
+    return null;
+  }
 }
 
 function restoreSections(preferences) {
@@ -193,18 +218,21 @@ function renderSong() {
 
 function showSong(data) {
   const extra = addedMeasures(data.id);
+  const savedChords = storedEntries(chordStoragePrefix, pendingChords);
   song = {
     ...data,
     sections: [...data.sections, ...createdBlocks(data.id)].map((section) => {
-      const count = extra.get(section.id);
-      return count
-        ? { ...section, measures: [...section.measures, ...Array.from({ length: count }, () => [])] }
-        : section;
+      const measureIds = [...originalMeasureIds(section), ...(extra.get(section.id) ?? [])];
+      const measures = measureIds.map((id, index) => {
+        const key = chordStorageKey(data.id, section.id, id);
+        return readSavedChords(savedChords.get(key)) ?? section.measures[index] ?? [];
+      });
+      return { ...section, measures, measureIds };
     })
   };
   const preferences = loadPreferences();
   const prefix = songStorageKeyPrefix(song.id);
-  storageAvailable = ![pendingBlocks, pendingMeasures].some(
+  storageAvailable = ![pendingBlocks, pendingMeasures, pendingChords].some(
     (pending) => Array.from(pending.keys()).some((key) => key.startsWith(prefix))
   );
   hasSavedChanges = Array.isArray(preferences.layout) || !storageAvailable;
@@ -278,27 +306,35 @@ function applyCardStyle(section, card) {
   card.style.setProperty("--card-meta", light ? "#322b40" : "#b7b0c4");
 }
 
+function chordParts(value) {
+  const match = value.match(/^([A-G])([♭♯♮#b]?)(.*)$/u);
+  return match
+    ? { note: match[1], accidental: match[2], suffix: match[3], raw: "" }
+    : { note: "", accidental: "", suffix: "", raw: value };
+}
+
 function renderChord(value) {
   const chord = document.createElement("span");
   chord.className = "chord";
-  const match = value.match(/^([A-G][♭♯#b]?)(.*)$/u);
-  if (!match) {
-    chord.textContent = value;
+  const { note, accidental, suffix, raw } = chordParts(value);
+  if (!note) {
+    chord.textContent = raw;
     return chord;
   }
-  chord.textContent = match[1];
-  if (match[2]) {
+  chord.textContent = note + accidental;
+  if (suffix) {
     const quality = document.createElement("span");
     quality.className = "chord-quality";
-    quality.textContent = match[2];
+    quality.textContent = suffix;
     chord.append(quality);
   }
   return chord;
 }
 
-function renderMeasure(measure, number) {
+function renderMeasure(measure, number, id) {
   const item = document.createElement("li");
   item.className = "measure";
+  item.dataset.measure = id;
   const label = document.createElement("span");
   label.className = "bar-number";
   label.textContent = String(number).padStart(2, "0");
@@ -307,6 +343,22 @@ function renderMeasure(measure, number) {
   chords.className = "chords";
   chords.append(...measure.map(renderChord));
   item.append(label, chords);
+  if (measureDialog) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "measure-edit";
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-label", `Editar compás ${number}`);
+    button.dataset.number = number;
+    if (measure.length === 0) {
+      const icon = document.createElement("span");
+      icon.className = "icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = "add";
+      button.append(icon);
+    }
+    item.append(button);
+  }
   return item;
 }
 
@@ -323,7 +375,7 @@ function renderCards() {
     card.querySelector(".bar-count").textContent = plural(section.measures.length, "compás", "compases");
     const measures = card.querySelector(".measures");
     measures.style.setProperty("--measure-count", Math.max(1, section.measures.length));
-    measures.append(...section.measures.map((measure) => renderMeasure(measure, measureNumber++)));
+    measures.append(...section.measures.map((measure, index) => renderMeasure(measure, measureNumber++, section.measureIds[index])));
     const customize = card.querySelector(".customize");
     customize.setAttribute("aria-label", `Personalizar ${section.name}`);
     customize.title = "Personalizar sección";
@@ -430,12 +482,152 @@ function openEditor(id) {
 function addMeasure() {
   const section = getSection(editingId);
   if (mode !== "edit" || !dialog.open || !section) return;
-  pendingMeasures.set(songStorageKeyPrefix(song.id) + localId("measure"), section.id);
+  const measureId = localId("measure");
+  pendingMeasures.set(songStorageKeyPrefix(song.id) + measureId, section.id);
+  section.measureIds = [...section.measureIds, measureId];
   section.measures = [...section.measures, []];
   savePreferences();
   renderSong();
   renderCards();
   renderEditor();
+}
+
+function chordValue({ note, accidental, suffix, raw }) {
+  return note ? note + accidental + suffix.trim() : raw;
+}
+
+function registerMeasureEditor() {
+  if (!measureDialog) return;
+  const form = $("#measure-form");
+  const preview = $("#measure-preview-list");
+  const suffix = $("#chord-suffix");
+  const addChord = $("#add-chord");
+  const removeChord = $("#remove-chord");
+  const controls = form.querySelectorAll("[data-chord-field]");
+  let draft = null;
+
+  function renderDraft() {
+    const active = draft.chords[draft.selected];
+    const accidentals = { b: "♭", "#": "♯", "♮": "" };
+    const values = { ...active, accidental: accidentals[active.accidental] ?? active.accidental };
+    for (const control of controls) {
+      control.setAttribute("aria-pressed", String(control.dataset.value === values[control.dataset.chordField]));
+    }
+    if (suffix.value !== active.suffix) suffix.value = active.suffix;
+    addChord.disabled = !chordValue(active);
+    removeChord.disabled = draft.chords.length === 1 && !chordValue(active);
+
+    const focusPreview = preview.contains(document.activeElement);
+    const scrollLeft = preview.scrollLeft;
+    const buttons = draft.chords.map((chord, index) => {
+      const value = chordValue(chord);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "measure-chord";
+      button.dataset.index = index;
+      button.setAttribute("aria-pressed", String(index === draft.selected));
+      button.setAttribute("aria-label", `Acorde ${index + 1} ${value || "sin nota"}`);
+      if (value) {
+        button.append(renderChord(value));
+      } else {
+        const placeholder = document.createElement("span");
+        placeholder.className = "chord-placeholder";
+        placeholder.textContent = "Elige una nota";
+        button.append(placeholder);
+      }
+      return button;
+    });
+    preview.replaceChildren(...buttons);
+    preview.scrollLeft = scrollLeft;
+    const selected = buttons[draft.selected];
+    if (focusPreview) selected.focus({ preventScroll: true });
+    const bounds = preview.getBoundingClientRect();
+    const activeBounds = selected.getBoundingClientRect();
+    if (activeBounds.left < bounds.left) preview.scrollLeft += activeBounds.left - bounds.left - 2;
+    else if (activeBounds.right > bounds.right) preview.scrollLeft += activeBounds.right - bounds.right + 2;
+  }
+
+  board.addEventListener("click", (event) => {
+    const button = event.target.closest(".measure-edit");
+    if (!button || mode !== "edit" || document.querySelector("dialog[open]")) return;
+    const sectionId = button.closest(".section-card").dataset.section;
+    const measureId = button.closest(".measure").dataset.measure;
+    const section = getSection(sectionId);
+    const index = section?.measureIds.indexOf(measureId) ?? -1;
+    if (index < 0) return;
+    const chords = section.measures[index].map(chordParts);
+    if (!chords.length) chords.push(chordParts(""));
+    draft = { sectionId, measureId, number: button.dataset.number, chords, selected: 0 };
+    $("#measure-title").textContent = `Compás ${draft.number}`;
+    $("#measure-section").textContent = section.name;
+    applyCardStyle(section, $("#measure-preview"));
+    preview.scrollLeft = 0;
+    renderDraft();
+    measureDialog.scrollTop = 0;
+    measureDialog.showModal();
+  });
+
+  preview.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-index]");
+    if (!button) return;
+    draft.selected = Number(button.dataset.index);
+    renderDraft();
+  });
+  form.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-chord-field]");
+    if (!button) return;
+    draft.chords[draft.selected][button.dataset.chordField] = button.dataset.value;
+    renderDraft();
+  });
+  suffix.addEventListener("input", () => {
+    draft.chords[draft.selected].suffix = suffix.value;
+    renderDraft();
+  });
+  addChord.addEventListener("click", () => {
+    const empty = draft.chords.findIndex((chord) => !chordValue(chord));
+    if (empty >= 0) {
+      draft.selected = empty;
+    } else {
+      draft.selected = draft.chords.length;
+      draft.chords.push(chordParts(""));
+    }
+    renderDraft();
+    form.querySelector('[data-chord-field="note"]').focus({ preventScroll: true });
+  });
+  removeChord.addEventListener("click", () => {
+    draft.chords.splice(draft.selected, 1);
+    if (!draft.chords.length) draft.chords.push(chordParts(""));
+    draft.selected = Math.min(draft.selected, draft.chords.length - 1);
+    renderDraft();
+    preview.children[draft.selected].focus({ preventScroll: true });
+  });
+  $("#cancel-measure").addEventListener("click", () => measureDialog.close());
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!draft || mode !== "edit") return;
+    const section = getSection(draft.sectionId);
+    const index = section?.measureIds.indexOf(draft.measureId) ?? -1;
+    if (index < 0) return;
+    const chords = draft.chords.map(chordValue).filter(Boolean);
+    const previous = section.measures[index];
+    if (chords.length !== previous.length || chords.some((chord, position) => chord !== previous[position])) {
+      const key = chordStorageKey(song.id, section.id, draft.measureId);
+      pendingChords.set(key, JSON.stringify(chords));
+      section.measures = section.measures.map((measure, position) => position === index ? chords : measure);
+      savePreferences();
+      renderCards();
+      $("#announcement").textContent = `Se actualizó el cifrado del compás ${draft.number}.`;
+    }
+    measureDialog.close();
+  });
+  measureDialog.addEventListener("close", () => {
+    if (!draft || measureDialog.open) return;
+    const card = cards.get(draft.sectionId);
+    const measure = Array.from(card?.querySelectorAll(".measure") ?? [])
+      .find((item) => item.dataset.measure === draft.measureId);
+    measure?.querySelector(".measure-edit").focus({ preventScroll: true });
+    draft = null;
+  });
 }
 
 function registerBlockPress() {
@@ -449,7 +641,7 @@ function registerBlockPress() {
   board.addEventListener("pointerdown", (event) => {
     cancelPress();
     const card = event.target.closest(".section-card");
-    if (mode !== "edit" || !event.isPrimary || event.button !== 0 || drag || !card || event.target.closest("button")) return;
+    if (mode !== "edit" || !event.isPrimary || event.button !== 0 || drag || !card || event.target.closest("button:not(.measure-edit)")) return;
     const { pointerId, clientX, clientY } = event;
     const timer = setTimeout(() => {
       press = null;
@@ -940,7 +1132,7 @@ function createBlock(name, count) {
 
   pendingBlocks.set(songStorageKeyPrefix(song.id) + id, JSON.stringify(block));
   song.sections.push(block);
-  sections.push({ ...block, appearance: { ...block.appearance } });
+  sections.push({ ...block, measureIds: originalMeasureIds(block), appearance: { ...block.appearance } });
   savePreferences();
   renderSong();
   renderCards();
@@ -1007,6 +1199,7 @@ function registerBlockCreator() {
 function registerControls() {
   registerMenu();
   registerBlockCreator();
+  registerMeasureEditor();
   registerBlockPress();
   for (const button of document.querySelectorAll("[data-mode]")) {
     button.addEventListener("click", () => setMode(button.dataset.mode));
