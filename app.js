@@ -318,16 +318,20 @@ function isLightColor(hex) {
   return red * 0.2126 + green * 0.7152 + blue * 0.0722 > 0.18;
 }
 
+function applyCardWidth(width, card) {
+  const measureColumns = width === 2 ? 2 : 4;
+  card.dataset.measureColumns = measureColumns;
+  card.style.setProperty("--card-width", width);
+  card.style.setProperty("--measure-columns", measureColumns);
+}
+
 function applyCardStyle(section, card) {
   const { background, textColor, fontSize } = section.appearance;
   const light = isLightColor(background);
-  const measureColumns = section.width === 2 ? 2 : 4;
-  card.dataset.measureColumns = measureColumns;
+  applyCardWidth(section.width, card);
   card.style.setProperty("--card-fill", background);
   card.style.setProperty("--card-color", textColor);
   card.style.setProperty("--card-zoom", fontSize / 100);
-  card.style.setProperty("--card-width", section.width);
-  card.style.setProperty("--measure-columns", measureColumns);
   card.style.setProperty("--card-ink", light ? "#15121b" : "#f4f0fa");
   card.style.setProperty("--card-meta", light ? "#322b40" : "#b7b0c4");
 }
@@ -656,8 +660,11 @@ function registerMeasureEditor() {
   });
 }
 
-function registerBlockPress() {
+function registerBlockGestures() {
   let press = null;
+  let resize = null;
+  const resizeTouches = new Set();
+
   function cancelPress() {
     if (!press) return;
     clearTimeout(press.timer);
@@ -667,7 +674,7 @@ function registerBlockPress() {
   board.addEventListener("pointerdown", (event) => {
     cancelPress();
     const card = event.target.closest(".section-card");
-    if (mode !== "edit" || !event.isPrimary || event.button !== 0 || drag || !card || event.target.closest("button:not(.measure-edit)")) return;
+    if (mode !== "edit" || !event.isPrimary || event.button !== 0 || drag || resizeTouches.size || !card || event.target.closest("button:not(.measure-edit)")) return;
     const { pointerId, clientX, clientY } = event;
     const timer = setTimeout(() => {
       press = null;
@@ -690,12 +697,95 @@ function registerBlockPress() {
     });
   }
   window.addEventListener("scroll", cancelPress, { capture: true, passive: true });
-  window.addEventListener("blur", cancelPress);
+  window.addEventListener("blur", () => {
+    cancelPress();
+    finishResize(false);
+    resizeTouches.clear();
+  });
   board.addEventListener("contextmenu", (event) => {
     if (mode === "edit" && event.target.closest(".section-card") && (press || event.pointerType === "touch")) {
       event.preventDefault();
     }
   });
+
+  function distanceBetween(first, second) {
+    return Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+  }
+
+  function finishResize(commit) {
+    if (!resize) return;
+    const { card, section, width } = resize;
+    resize = null;
+    card.classList.remove("is-resizing");
+    if (width === section.width) return;
+    if (commit && mode === "edit" && card.isConnected) {
+      section.width = width;
+      savePreferences();
+      $("#announcement").textContent = `${section.name}, ancho ${widthOptions.indexOf(width) + 1} de ${widthOptions.length}.`;
+    } else {
+      applyCardWidth(section.width, card);
+    }
+  }
+
+  board.addEventListener("touchstart", (event) => {
+    if (resizeTouches.size && event.touches.length === 1) {
+      // The previous touch targets may have been removed during a chart change.
+      resizeTouches.clear();
+      finishResize(false);
+    }
+    if (resizeTouches.size) {
+      event.preventDefault();
+      for (const touch of Array.from(event.changedTouches)) resizeTouches.add(touch.identifier);
+      if (event.touches.length > 2) finishResize(false);
+      return;
+    }
+    if (mode !== "edit" || event.touches.length !== 2 || !event.cancelable || drag?.active || document.querySelector("dialog[open]")) return;
+    const [first, second] = Array.from(event.touches);
+    const card = first.target.closest(".section-card");
+    if (!card || card !== second.target.closest(".section-card")) return;
+    const section = getSection(card.dataset.section);
+    const startDistance = distanceBetween(first, second);
+    if (!section || !startDistance) return;
+
+    event.preventDefault();
+    cancelPress();
+    if (drag) clearDrag();
+    resizeTouches.add(first.identifier);
+    resizeTouches.add(second.identifier);
+    resize = { card, section, startDistance, step: Math.max(24, startDistance / 4), width: section.width };
+    card.classList.add("is-resizing");
+  }, { passive: false });
+
+  board.addEventListener("touchmove", (event) => {
+    if (!resizeTouches.size) return;
+    if (event.cancelable) event.preventDefault();
+    if (!resize) return;
+    const { card, section, startDistance, step } = resize;
+    if (!event.cancelable || mode !== "edit" || !card.isConnected || event.touches.length !== 2) {
+      finishResize(false);
+      return;
+    }
+
+    const distance = distanceBetween(...Array.from(event.touches));
+    const offset = Math.trunc((startDistance - distance) / step);
+    const index = within(widthOptions.indexOf(section.width) + offset, [0, widthOptions.length - 1], 0);
+    const width = widthOptions[index];
+    if (width === resize.width) return;
+    resize.width = width;
+    applyCardWidth(width, card);
+  }, { passive: false });
+
+  for (const type of ["touchend", "touchcancel"]) {
+    board.addEventListener(type, (event) => {
+      let released = false;
+      for (const touch of Array.from(event.changedTouches)) {
+        if (resizeTouches.delete(touch.identifier)) released = true;
+      }
+      if (!released) return;
+      if (event.cancelable) event.preventDefault();
+      finishResize(type === "touchend");
+    }, { passive: false });
+  }
 }
 
 function changeFontSize(delta) {
@@ -763,14 +853,8 @@ function updateDrag(event) {
   }
 }
 
-function finishDrag(event) {
-  if (drag?.pointer !== event.pointerId) return;
-  if (drag.active && event.type === "pointerup") {
-    drag.x = event.clientX;
-    drag.y = event.clientY;
-    markDropTarget();
-  }
-  const { id, card, target, handle, pointer, preview } = drag;
+function clearDrag() {
+  const { card, target, handle, pointer, preview } = drag;
   drag = null;
   if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
   cancelAnimationFrame(gestureFrame);
@@ -778,6 +862,17 @@ function finishDrag(event) {
   card.classList.remove("is-dragging");
   target?.classList.remove("drop-target");
   document.body.classList.remove("dragging");
+}
+
+function finishDrag(event) {
+  if (drag?.pointer !== event.pointerId) return;
+  if (drag.active && event.type === "pointerup") {
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    markDropTarget();
+  }
+  const { id, target } = drag;
+  clearDrag();
   if (event.type === "pointerup" && target) {
     const position = sections.findIndex((section) => section.id === target.dataset.section);
     moveSection(id, position);
@@ -1682,7 +1777,7 @@ function registerControls() {
   registerMenu();
   registerBlockCreator();
   registerMeasureEditor();
-  registerBlockPress();
+  registerBlockGestures();
   for (const button of document.querySelectorAll("[data-mode]")) {
     button.addEventListener("click", () => setMode(button.dataset.mode));
   }
