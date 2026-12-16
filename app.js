@@ -8,6 +8,7 @@ const createForm = $("#create-form") ?? $("#band-form");
 const createName = createForm?.querySelector("input");
 const backupImport = $("#backup-import");
 const sectionTemplate = $("#card-template");
+const restTemplate = $("#rest-template");
 const menuItemTemplate = $("#menu-item-template");
 const cards = new Map();
 const sessionBands = new Map();
@@ -301,8 +302,13 @@ function setZoom(value, persist = true) {
 }
 
 function setMode(value) {
+  const regroup = value !== mode && sections.some(isSilentSection);
   mode = value;
   board.classList.toggle("editing", mode === "edit");
+  if (regroup) {
+    if (drag) clearDrag();
+    renderCards();
+  }
   for (const button of document.querySelectorAll("[data-mode]")) {
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   }
@@ -392,12 +398,63 @@ function renderMeasure(measure, number, id) {
   return item;
 }
 
+function isSilentSection(section) {
+  return section.measures.every((measure) => measure.every((chord) => !chord.trim()));
+}
+
+function renderRestGroup(run) {
+  const group = restTemplate.content.firstElementChild.cloneNode(true);
+  const list = group.querySelector("ul");
+  let width = 0;
+  let total = 0;
+  for (const { section, start } of run) {
+    const count = section.measures.length;
+    width += section.width;
+    total += count;
+
+    const item = document.createElement("li");
+    item.className = "rest-section";
+    item.tabIndex = -1;
+    const name = document.createElement("span");
+    name.className = "rest-name";
+    name.textContent = section.name;
+    item.append(name);
+    if (count > 0) {
+      const range = document.createElement("span");
+      range.className = "rest-range";
+      const end = start + count - 1;
+      const first = String(start).padStart(2, "0");
+      range.textContent = count === 1 ? first : `${first}–${String(end).padStart(2, "0")}`;
+      range.title = count === 1 ? `Compás ${start}` : `Compases ${start} a ${end}`;
+      item.append(range);
+    }
+    list.append(item);
+    cards.set(section.id, item);
+  }
+  group.style.setProperty("--rest-width", Math.min(width, Math.max(...widthOptions)));
+  group.querySelector(".rest-count").textContent = plural(total, "compás", "compases");
+  return group;
+}
+
 function renderCards() {
   const fragment = document.createDocumentFragment();
+  const silentRun = [];
   cards.clear();
   let measureNumber = 1;
   for (const section of sections) {
+    const start = measureNumber;
+    measureNumber += section.measures.length;
+    const silent = isSilentSection(section);
+    if (mode === "read" && silent) {
+      silentRun.push({ section, start });
+      continue;
+    }
+    if (silentRun.length) {
+      fragment.append(renderRestGroup(silentRun));
+      silentRun.length = 0;
+    }
     const card = sectionTemplate.content.firstElementChild.cloneNode(true);
+    card.classList.toggle("is-silent", silent);
     card.dataset.section = section.id;
     card.tabIndex = -1;
     card.querySelector(".section-code").textContent = section.code;
@@ -405,7 +462,7 @@ function renderCards() {
     card.querySelector(".bar-count").textContent = plural(section.measures.length, "compás", "compases");
     const measures = card.querySelector(".measures");
     measures.style.setProperty("--measure-count", Math.max(1, section.measures.length));
-    measures.append(...section.measures.map((measure, index) => renderMeasure(measure, measureNumber++, section.measureIds[index])));
+    measures.append(...section.measures.map((measure, index) => renderMeasure(measure, start + index, section.measureIds[index])));
     const customize = card.querySelector(".customize");
     customize.setAttribute("aria-label", `Personalizar ${section.name}`);
     customize.title = "Personalizar sección";
@@ -416,6 +473,7 @@ function renderCards() {
     cards.set(section.id, card);
     fragment.append(card);
   }
+  if (silentRun.length) fragment.append(renderRestGroup(silentRun));
   board.replaceChildren(fragment);
 }
 
