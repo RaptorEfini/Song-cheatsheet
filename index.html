@@ -43,6 +43,7 @@
           <div class="eyebrow"><span></span> HOJA DE CIFRADO</div>
           <h1 id="song-title"></h1>
           <p class="song-credit"><span id="song-artist"></span><span class="separator" aria-hidden="true"></span><span id="song-style"></span></p>
+          <button type="button" class="song-edit-button" id="edit-song" aria-haspopup="dialog" aria-controls="menu-dialog" hidden><span class="icon" aria-hidden="true">edit</span> Editar canción</button>
         </div>
         <dl class="song-details">
           <div><dt>Tonalidad</dt><dd id="song-key"></dd></div>
@@ -136,6 +137,28 @@
     <form class="create-form" id="create-form" novalidate hidden>
       <label for="create-name"></label>
       <input id="create-name" name="title" type="text" autocomplete="off" autocapitalize="words" aria-describedby="create-error" required>
+      <fieldset class="song-fields" id="song-fields" hidden disabled>
+        <div class="song-band-field">
+          <label for="edit-song-band">Banda</label>
+          <select id="edit-song-band" name="artist" aria-describedby="create-error" required></select>
+        </div>
+        <div>
+          <label for="edit-song-style">Estilo</label>
+          <input id="edit-song-style" name="style" type="text" placeholder="Ej. Bossa nova" autocomplete="off">
+        </div>
+        <div>
+          <label for="edit-song-key">Tonalidad</label>
+          <input id="edit-song-key" name="key" type="text" placeholder="Ej. C mayor" autocomplete="off">
+        </div>
+        <div>
+          <label for="edit-song-tempo">Tempo (BPM)</label>
+          <input id="edit-song-tempo" name="tempo" type="number" inputmode="decimal" min="0" step="any" placeholder="Ej. 112" aria-describedby="create-error">
+        </div>
+        <div>
+          <label for="edit-song-meter">Compás</label>
+          <input id="edit-song-meter" name="meter" type="text" placeholder="Ej. 4/4" autocomplete="off">
+        </div>
+      </fieldset>
       <p class="create-error" id="create-error" role="alert" hidden></p>
       <button class="done-button" type="submit"><span id="create-submit-label"></span> <span class="icon" aria-hidden="true">add</span></button>
     </form>
