@@ -56,12 +56,19 @@ function eyeSignal(face) {
   const eyes = [[468,33,133,159,145],[473,362,263,386,374]];
   let x = 0, y = 0;
   for (const [iris,left,right,top,bottom] of eyes) {
-    const width = face[right].x - face[left].x;
-    const height = face[bottom].y - face[top].y;
-    if (width < .01 || height < .06 * width) return null;
-    x += (face[iris].x - face[left].x) / width;
-    const baseline = (face[left].y + face[right].y) / 2;
-    y += (face[iris].y - baseline) / width;
+    // Project the iris onto the eye's own axes in pixels. Offsets, scale
+    // changes and small head rolls then cancel in calibration and reading.
+    const dx = (face[right].x-face[left].x)*video.videoWidth;
+    const dy = (face[right].y-face[left].y)*video.videoHeight;
+    const lengthSquared = dx*dx + dy*dy;
+    if (lengthSquared < 16) return null;
+    const irisX = (face[iris].x-face[left].x)*video.videoWidth;
+    const irisY = (face[iris].y-face[left].y)*video.videoHeight;
+    const lidX = (face[bottom].x-face[top].x)*video.videoWidth;
+    const lidY = (face[bottom].y-face[top].y)*video.videoHeight;
+    if ((lidY*dx-lidX*dy)/lengthSquared < .05) return null;
+    x += (irisX*dx + irisY*dy)/lengthSquared;
+    y += (irisY*dx - irisX*dy)/lengthSquared;
   }
   return [x / 2, y / 2];
 }
@@ -114,38 +121,61 @@ function nextPoint(s) {
   dialog.style.setProperty("--panel-top", y < .5 ? "56%" : "2%");
   point.hidden = false;
   const label = s.repairs ? "Ajuste del punto " : "Punto ";
-  message.textContent = label+(i+1)+" de 9. Mira el centro del círculo hasta que se llene.";
+  s.pointLabel = label+(i+1)+" de 9. ";
+  message.textContent = s.pointLabel+"Mira el círculo. Cuando se llene, parpadea.";
   point.style.setProperty("--capture", "0%");
-  s.capture = {begin:performance.now()+850, values:[]};
+  s.capture = {begin:performance.now()+450, values:[], closedAt:null, lastTime:0};
 }
 
-function sample(s, signal, time) {
+function blinkPhase(categories) {
+  const left = categories?.find(c => c.categoryName === "eyeBlinkLeft")?.score;
+  const right = categories?.find(c => c.categoryName === "eyeBlinkRight")?.score;
+  if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
+  if (left >= .45 && right >= .45) return "closed";
+  if (left <= .30 && right <= .30) return "open";
+  return "partial";
+}
+
+function sample(s, signal, phase, time) {
   const capture = s.capture;
   if (time < capture.begin) return;
-  if (!signal) {
-    capture.values.length = 0;
+  if (!signal && phase === "open") phase = null;
+  if (!phase || (capture.lastTime && time-capture.lastTime > 400)) {
+    capture.values = [];
+    capture.closedAt = null;
     point.style.setProperty("--capture", "0%");
-    message.textContent = "No veo bien tus ojos. Mira el círculo de frente y busca una luz uniforme.";
-    return;
+    message.textContent = s.pointLabel+"Vuelve a mirar el círculo con ambos ojos visibles.";
   }
-  const values = capture.values;
-  values.push(signal);
-  if (values.length === 1) {
-    capture.first = time;
-    message.textContent = (s.repairs ? "Ajuste del punto " : "Punto ")+(s.index+1)+" de 9. Mantén la mirada en el centro.";
+  capture.lastTime = time;
+  if (!phase) return;
+
+  // Freeze the open-eye samples at closure. A missing face or a wink
+  // cannot confirm a target, and a held blink advances at most once.
+  if (phase === "closed" && capture.closedAt === null) {
+    capture.closedAt = time;
+    capture.values = capture.values.filter(v => time-v.time <= 650);
   }
-  if (values.length > 14) values.shift();
-  point.style.setProperty("--capture", Math.round(values.length/14*100)+"%");
-  if (values.length < 14 || time-capture.first < 600) return;
-  const axes = [0,1].map(k => values.map(v => v[k]).sort((a,b) => a-b));
-  // Use the middle 70% so an isolated blink or noisy frame does not spoil a fixation.
-  if (axes.some(axis => axis[11]-axis[2] > .045)) {
-    message.textContent = "Mantén la mirada en el centro un momento más.";
-    values.splice(0,7);
-    point.style.setProperty("--capture", "50%");
-    return;
+  if (phase !== "open") return;
+  if (capture.closedAt !== null) {
+    const duration = time-capture.closedAt;
+    capture.closedAt = null;
+    if (signal && capture.values.length >= 4 && duration >= 45 && duration <= 1000) {
+      const axes = [0,1].map(k => capture.values.map(v => v.signal[k]).sort((a,b) => a-b));
+      s.samples[s.index] = axes.map(axis => axis[Math.floor(axis.length/2)]);
+      return confirmPoint(s);
+    }
+    capture.values = [];
   }
-  s.samples[s.index] = axes.map(axis => (axis[6]+axis[7])/2);
+  if (!signal) return;
+  capture.values = capture.values.filter(v => time-v.time <= 550);
+  capture.values.push({signal,time});
+  const ready = capture.values.length >= 4;
+  point.style.setProperty("--capture", Math.min(100,capture.values.length*25)+"%");
+  const instruction = ready ? "Parpadea una vez para confirmar." : "Mira el círculo hasta que se llene.";
+  if (message.textContent !== s.pointLabel+instruction) message.textContent = s.pointLabel+instruction;
+}
+
+function confirmPoint(s) {
   if (s.samples.length < targets.length) {
     s.index++;
     return nextPoint(s);
@@ -189,10 +219,11 @@ function loop(s, time) {
     if (video.readyState >= 2 && video.currentTime !== s.lastFrame && time-s.lastRun >= 45) {
       s.lastFrame = video.currentTime;
       s.lastRun = time;
-      const face = s.detector.detectForVideo(video,time).faceLandmarks[0];
+      const result = s.detector.detectForVideo(video,time);
+      const face = result.faceLandmarks[0];
       const signal = face ? eyeSignal(face) : null;
       if (s.predict) track(s,signal);
-      else sample(s,signal,time);
+      else sample(s,signal,face ? blinkPhase(result.faceBlendshapes?.[0]?.categories) : null,time);
     }
   } catch {
     return fail("Se interrumpió el seguimiento. Vuelve a activar la cámara.");
@@ -219,7 +250,7 @@ start.onclick = async () => {
     const files = await FilesetResolver.forVisionTasks(library+"/wasm");
     if (session !== s) return;
     const detector = await FaceLandmarker.createFromOptions(files,{
-      baseOptions:{modelAssetPath:model}, runningMode:"VIDEO", numFaces:1
+      baseOptions:{modelAssetPath:model}, runningMode:"VIDEO", numFaces:1, outputFaceBlendshapes:true
     });
     if (session !== s) { detector.close(); return; }
     s.detector = detector;
@@ -235,7 +266,7 @@ start.onclick = async () => {
 
 toggle.onclick = () => {
   if (session) return stopGaze();
-  promptUser("La cámara estima qué acorde miras. Las imágenes se procesan en tu dispositivo. Para calibrar, apoya el dispositivo y mira cada círculo hasta que se llene. Los nueve puntos avanzan solos.", "Activar cámara");
+  promptUser("La cámara estima qué acorde miras. Las imágenes se procesan en tu dispositivo. Para calibrar, mira cada círculo y confirma con un parpadeo cuando se llene. Puedes mover un poco la cabeza.", "Activar cámara");
   dialog.showModal();
 };
 get("gaze-cancel").onclick = stopGaze;
