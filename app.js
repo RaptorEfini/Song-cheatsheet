@@ -1,3 +1,4 @@
+import { stopGaze } from "./gaze.js";
 const $ = (selector) => document.querySelector(selector);
 const board = $("#sections");
 const dialog = $("#section-dialog");
@@ -221,6 +222,9 @@ function renderChartControls() {
   const addBlock = $("#add-block");
   const canCreate = mode === "edit" && Boolean(addBlock && $("#block-dialog"));
   if (addBlock) addBlock.hidden = !canCreate;
+  const gaze = $("#gaze-toggle");
+  gaze.hidden = empty || mode !== "read";
+  if (gaze.hidden) stopGaze();
   actions.hidden = empty && !canCreate;
   actions.querySelector(".zoom").hidden = empty;
   $("#edit-hint").hidden = mode !== "edit" || empty;

@@ -951,3 +951,28 @@ body:has(.navigation-dialog[open], .measure-dialog[open]) { overflow: hidden; }
   .mode-toggle button { padding-inline: 6px; }
   .chords { font-size: calc(1.27rem * var(--chart-zoom) * var(--card-zoom)); }
 }
+
+.gaze-panel { padding: 20px; }
+.gaze-panel p { line-height: 1.5; }
+.gaze-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+#gaze-toggle[aria-pressed="true"] { color: #a4ffe2; border-color: currentColor; }
+#gaze-dialog.calibrating {
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  max-width: none; max-height: none; border: 0; border-radius: 0;
+}
+.calibrating .gaze-panel { max-width: 420px; margin: auto; text-align: center; }
+.calibrating .gaze-actions { justify-content: center; }
+#gaze-point {
+  position: absolute; transform: translate(-50%, -50%); width: 44px; height: 44px;
+  border-radius: 50%; border: 2px solid #92ffe0; background: #11382f;
+  color: #a4ffe2; font-size: 24px; cursor: pointer;
+}
+#sections .chord.gaze-current {
+  border-radius: .13em; background: var(--card-color); color: var(--card-fill);
+  box-shadow: 0 0 0 .09em var(--card-color);
+}
+@media (max-width: 650px) { .chart-toolbar { flex-wrap: wrap; } }
+.calibrating .gaze-panel {
+  position: absolute; top: var(--panel-top); left: 50%;
+  transform: translateX(-50%); width: min(100%, 420px);
+}

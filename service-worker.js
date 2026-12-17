@@ -1,11 +1,12 @@
 const scope = self.registration.scope;
 const resolve = (path) => new URL(path, scope).href;
 const cachePrefix = `neonbook:${scope}:`;
-const cacheName = `${cachePrefix}v12`;
+const cacheName = `${cachePrefix}v13`;
 const catalogUrl = resolve("songs.json");
 const shellFiles = new Set([
   "./",
   "app.js",
+  "gaze.js",
   "styles.css",
   "manifest.webmanifest",
   "assets/space-grotesk.woff2",
