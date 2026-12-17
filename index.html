@@ -59,6 +59,7 @@
             <p id="chart-summary"></p>
           </div>
           <div class="chart-actions">
+            <button type="button" class="reset-button" id="gaze-toggle" aria-pressed="false">Seguir mirada</button>
             <p id="edit-hint" hidden>Toca un compás para cifrar</p>
             <div class="zoom" role="group" aria-label="Tamaño general del cifrado">
               <button type="button" id="zoom-out" title="Reducir el cifrado" aria-label="Reducir el cifrado">A−</button>
@@ -78,6 +79,19 @@
     </div>
     <p id="announcement" class="visually-hidden" role="status"></p>
   </main>
+
+  <dialog id="gaze-dialog" aria-labelledby="gaze-title">
+    <div class="gaze-panel">
+      <h2 id="gaze-title">Calibrar la mirada</h2>
+      <p id="gaze-message" role="status"></p>
+      <div class="gaze-actions">
+        <button type="button" class="done-button" id="gaze-start">Activar cámara</button>
+        <button type="button" class="reset-button" id="gaze-cancel">Cancelar</button>
+      </div>
+    </div>
+    <button type="button" id="gaze-point" aria-label="Capturar punto de calibración" hidden>◎</button>
+    <video id="gaze-video" muted playsinline hidden></video>
+  </dialog>
 
   <nav id="setlist-player" class="setlist-player" aria-label="Navegación del setlist" hidden>
     <progress id="setlist-progress" aria-label="Progreso del setlist" value="0" max="1"></progress>
