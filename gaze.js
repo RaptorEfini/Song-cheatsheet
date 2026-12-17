@@ -51,7 +51,7 @@ function fail(text) {
   if (!dialog.open) dialog.showModal();
 }
 
-// Average each iris position relative to that eye's width and lid opening.
+// Eye corners provide a reference that stays steady as the eyelids move.
 function eyeSignal(face) {
   const eyes = [[468,33,133,159,145],[473,362,263,386,374]];
   let x = 0, y = 0;
@@ -60,61 +60,106 @@ function eyeSignal(face) {
     const height = face[bottom].y - face[top].y;
     if (width < .01 || height < .06 * width) return null;
     x += (face[iris].x - face[left].x) / width;
-    y += (face[iris].y - face[top].y) / height;
+    const baseline = (face[left].y + face[right].y) / 2;
+    y += (face[iris].y - baseline) / width;
   }
   return [x / 2, y / 2];
 }
 
 function mean(values) { return values.reduce((a,b) => a+b, 0) / values.length; }
 
-// Fit a two-dimensional affine map using the nine observed fixation points.
-function fit(samples) {
-  const mx = mean(samples.map(s => s[0])), my = mean(samples.map(s => s[1]));
+// Fit in centered coordinates so camera scale alone cannot invalidate a fit.
+function fit(samples, skip = -1) {
+  const indices = samples.map((_, i) => i).filter(i => i !== skip);
+  const average = fn => mean(indices.map(fn));
+  const mx = average(i => samples[i][0]), my = average(i => samples[i][1]);
   const centered = samples.map(([x,y]) => [x-mx,y-my]);
-  const xx = mean(centered.map(([x]) => x*x));
-  const yy = mean(centered.map(([,y]) => y*y));
-  const xy = mean(centered.map(([x,y]) => x*y));
+  const xx = average(i => centered[i][0]**2);
+  const yy = average(i => centered[i][1]**2);
+  const xy = average(i => centered[i][0]*centered[i][1]);
   const det = xx*yy - xy*xy;
-  if (det < 1e-9) return null;
+  if (xx < 1e-8 || yy < 1e-8 || det < .01*xx*yy) return null;
   const axes = [0,1].map(k => {
-    const tx = mean(centered.map(([x],i) => x*(targets[i][k]-.5)));
-    const ty = mean(centered.map(([,y],i) => y*(targets[i][k]-.5)));
-    return [(yy*tx-xy*ty)/det, (xx*ty-xy*tx)/det];
+    const origin = average(i => targets[i][k]);
+    const tx = average(i => centered[i][0]*(targets[i][k]-origin));
+    const ty = average(i => centered[i][1]*(targets[i][k]-origin));
+    return [origin,(yy*tx-xy*ty)/det,(xx*ty-xy*tx)/det];
   });
-  const predict = ([x,y]) => axes.map(([a,b]) => .5+a*(x-mx)+b*(y-my));
-  const error = mean(samples.map((s,i) => Math.hypot(...predict(s).map((v,k) => v-targets[i][k]))));
-  return error < .18 ? predict : null;
+  return ([x,y]) => axes.map(([origin,a,b]) => origin+a*(x-mx)+b*(y-my));
+}
+
+function assess(samples) {
+  // Fit with one point held out, then score all nine. A single accidental
+  // fixation should not pull the map away from the other eight targets.
+  let best;
+  for (let skip = -1; skip < samples.length; skip++) {
+    const predict = fit(samples, skip);
+    if (!predict) continue;
+    const errors = samples.map((sample,i) => {
+      const [x,y] = predict(sample);
+      return Math.hypot(x-targets[i][0], y-targets[i][1]);
+    });
+    const worst = Math.max(...errors);
+    const score = (errors.reduce((a,b) => a+b, 0)-worst)/(errors.length-1);
+    if (!best || score < best.score) best = {predict, score, worst, index: errors.indexOf(worst)};
+  }
+  return best;
 }
 
 function nextPoint(s) {
-  const i = s.samples.length;
+  const i = s.index;
   const [x,y] = targets[i];
   point.style.left = x*100+"%";
   point.style.top = y*100+"%";
   dialog.style.setProperty("--panel-top", y < .5 ? "56%" : "2%");
   point.hidden = false;
-  point.disabled = false;
-  message.textContent = 'Punto '+(i+1)+' de 9. Míralo, púlsalo y mantén la mirada hasta que se mueva.';
-  point.focus({preventScroll:true});
+  const label = s.repairs ? "Ajuste del punto " : "Punto ";
+  message.textContent = label+(i+1)+" de 9. Mira el centro del círculo hasta que se llene.";
+  point.style.setProperty("--capture", "0%");
+  s.capture = {begin:performance.now()+850, values:[]};
 }
 
 function sample(s, signal, time) {
-  if (!s.capture || time < s.capture.begin) return;
-  if (signal) s.capture.values.push(signal);
-  if (s.capture.values.length < 10) {
-    if (time-s.capture.begin > 4500) {
-      s.capture = null;
-      point.disabled = false;
-      message.textContent = "Acerca el rostro a la cámara, mejora la iluminación y vuelve a pulsar el punto.";
-    }
+  const capture = s.capture;
+  if (time < capture.begin) return;
+  if (!signal) {
+    capture.values.length = 0;
+    point.style.setProperty("--capture", "0%");
+    message.textContent = "No veo bien tus ojos. Mira el círculo de frente y busca una luz uniforme.";
     return;
   }
-  const median = k => s.capture.values.map(v => v[k]).sort((a,b) => a-b)[5];
-  s.samples.push([median(0),median(1)]);
+  const values = capture.values;
+  values.push(signal);
+  if (values.length === 1) {
+    capture.first = time;
+    message.textContent = (s.repairs ? "Ajuste del punto " : "Punto ")+(s.index+1)+" de 9. Mantén la mirada en el centro.";
+  }
+  if (values.length > 14) values.shift();
+  point.style.setProperty("--capture", Math.round(values.length/14*100)+"%");
+  if (values.length < 14 || time-capture.first < 600) return;
+  const axes = [0,1].map(k => values.map(v => v[k]).sort((a,b) => a-b));
+  // Use the middle 70% so an isolated blink or noisy frame does not spoil a fixation.
+  if (axes.some(axis => axis[11]-axis[2] > .045)) {
+    message.textContent = "Mantén la mirada en el centro un momento más.";
+    values.splice(0,7);
+    point.style.setProperty("--capture", "50%");
+    return;
+  }
+  s.samples[s.index] = axes.map(axis => (axis[6]+axis[7])/2);
+  if (s.samples.length < targets.length) {
+    s.index++;
+    return nextPoint(s);
+  }
+  const result = assess(s.samples);
+  if (!result || result.score >= .14 || result.worst >= .24) {
+    if (++s.repairs > 4) {
+      return fail("La cámara aún no distingue bien los puntos. Coloca la pantalla a la altura de los ojos, ilumina el rostro de frente y vuelve a calibrar.");
+    }
+    s.index = result?.index ?? [0,8,2,6][s.repairs-1];
+    return nextPoint(s);
+  }
+  s.predict = result.predict;
   s.capture = null;
-  if (s.samples.length < targets.length) return nextPoint(s);
-  s.predict = fit(s.samples);
-  if (!s.predict) return fail("La calibración fue imprecisa. Mantén la cabeza quieta y mira el centro de cada punto.");
   dialog.close();
   toggle.setAttribute("aria-pressed","true");
   toggle.textContent = "Detener mirada";
@@ -157,7 +202,7 @@ function loop(s, time) {
 
 start.onclick = async () => {
   if (!navigator.mediaDevices?.getUserMedia) return fail("La cámara requiere HTTPS o localhost y un navegador compatible.");
-  const s = {samples:[],lastRun:0};
+  const s = {samples:[],index:0,repairs:0,lastRun:0};
   session = s;
   start.hidden = true;
   message.textContent = "Esperando permiso para usar la cámara…";
@@ -190,13 +235,8 @@ start.onclick = async () => {
 
 toggle.onclick = () => {
   if (session) return stopGaze();
-  promptUser("La cámara estima qué acorde miras. Las imágenes se procesan en tu dispositivo. Para calibrar, mantén la cabeza quieta y sigue los nueve puntos.", "Activar cámara");
+  promptUser("La cámara estima qué acorde miras. Las imágenes se procesan en tu dispositivo. Para calibrar, apoya el dispositivo y mira cada círculo hasta que se llene. Los nueve puntos avanzan solos.", "Activar cámara");
   dialog.showModal();
-};
-point.onclick = () => {
-  if (!session || session.capture) return;
-  point.disabled = true;
-  session.capture = {begin:performance.now()+350,values:[]};
 };
 get("gaze-cancel").onclick = stopGaze;
 dialog.addEventListener("cancel", stopGaze);

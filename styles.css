@@ -976,3 +976,10 @@ body:has(.navigation-dialog[open], .measure-dialog[open]) { overflow: hidden; }
   position: absolute; top: var(--panel-top); left: 50%;
   transform: translateX(-50%); width: min(100%, 420px);
 }
+
+#gaze-point {
+  display: grid; place-items: center; cursor: default;
+  background: radial-gradient(circle, #11382f 57%, transparent 60%),
+    conic-gradient(#92ffe0 var(--capture, 0%), #26483e 0);
+  font-size: 13px;
+}
